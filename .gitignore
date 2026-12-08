@@ -8,3 +8,16 @@ dist/
 Thumbs.db
 .vite/
 coverage/
+node_modules/
+**/node_modules/
+.env
+.env.*
+!.env.example
+dist/
+build/
+coverage/
+.vite/
+*.log
+__pycache__/
+.venv/
+venv/

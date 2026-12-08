@@ -1,56 +1,75 @@
 # PetNova
 
 **Every Paw Deserves to Find Its Way Home.**
-An all-in-one pet finding, identification, recovery and rescue platform. Launch market: Bengaluru, then India.
+Pet finding, identification, recovery and rescue platform. Launch market: Bengaluru, then India.
 
-## Stack
-React 18 + Vite + Tailwind CSS · Supabase (PostgreSQL, Auth, Storage, Realtime, Row Level Security) ·
-Leaflet + OpenStreetMap · `qrcode` · Recharts · CLIP image embeddings (transformers.js) + pgvector for photo matching.
+## What's in the box
+Frontend and backend are separate, so you can fix either one on its own.
+
+| Folder | What it is |
+|---|---|
+| `frontend/` | The website: React 18 + Vite + Tailwind, installable on phones (PWA). Pages are in `frontend/src/pages`, shared pieces in `frontend/src/components`, logic in `frontend/src/lib` |
+| `backend/supabase/schema.sql` | Database: tables, Row Level Security, license numbers, matching and alert functions, storage |
+| `backend/supabase/seed.sql` | Optional demo rows (badged "Demo", excluded from statistics) |
+| `backend/supabase/functions/send-push` | Edge Function that delivers push alerts to phones |
+| `backend/ai-service/` | **Python** (FastAPI + PyTorch + CLIP) service: checks photos show a pet, detects species, creates match embeddings |
 
 ## Setup
-1. Create a Supabase project. In **SQL Editor**, run `supabase/schema.sql` (tables, RLS, functions, storage bucket).
-2. `cp .env.example .env` and add your project URL and anon key.
-3. `npm install && npm run dev`
-4. Sign up in the app, then make yourself admin in the SQL editor:
-   `update profiles set role = 'admin' where id = '<your auth user id>';`
-5. Optional demo content: edit and run `supabase/seed.sql`. Demo rows are badged and excluded from statistics.
-6. In Supabase Auth settings, disable email confirmation for quick demos, or keep it on for production.
+1. **Supabase.** Create a project. Under *Authentication > Providers > Email* make sure **Confirm email is ON** (verified accounts). In *SQL Editor* run `backend/supabase/schema.sql` on the fresh project.
+2. **Frontend.** Copy `frontend/.env.example` to `frontend/.env`. Set `VITE_SUPABASE_URL` to the project URL and `VITE_SUPABASE_ANON_KEY` to the public anon/publishable key from Supabase project settings. Never put a `service_role` or secret key in the frontend. Then run `npm install` and `npm run dev` from `frontend/`. Without real Supabase settings, sign-in and sign-up are disabled; the local fallback URL is not a backend.
+3. **AI service (recommended).** See `backend/ai-service/README.md`. Set `VITE_AI_URL` to its address. Without it the app runs the same CLIP model inside the visitor's browser (about 90 MB download, cached afterwards).
+4. **Admin.** Sign up, confirm your e-mail, then in the SQL editor: `update profiles set role = 'admin' where id = '<your auth user id>';`
+5. **Deploy over HTTPS** (Vercel, Netlify, Cloudflare Pages...). Phones only allow installing, location, camera-style features and push on HTTPS. Add your site URL to *Authentication > URL Configuration* so verification links return to it.
 
-## Feature map
-| Area | Where |
-|---|---|
-| Home with live statistics | `src/pages/Home.jsx`, `platform_stats()` |
-| Lost / found reporting, unique report IDs, multi-photo upload | `src/pages/ReportPet.jsx` |
-| Search: kind, animal, breed, colour, city, locality, date, distance; grid / list / map | `src/pages/Pets.jsx` |
-| Pet details, secure messaging, save, share to WhatsApp, mark reunited | `src/pages/PetDetails.jsx` |
-| AI photo matching | `src/lib/embed.js`, `src/pages/Match.jsx`, `match_found()` |
-| QR tags, printable ID card, scan history | `src/pages/Dashboard.jsx` (QR tabs), `src/pages/QrPublic.jsx` |
-| Sightings linked to reports | `src/pages/Sighting.jsx` |
-| Nearby alerts (1/5/10/25 km), notifications, realtime badge | `notify_nearby()` trigger, Dashboard settings |
-| Rescue directory + registration, emergency reports | `Rescue.jsx`, `Emergency.jsx` |
-| Reunion stories (moderated) | `Stories.jsx` |
-| User dashboard / admin panel with charts | `Dashboard.jsx`, `Admin.jsx` |
+### Free Cloudflare Pages launch
+1. Build the configured frontend with `npm run build` from `frontend/`.
+2. In Cloudflare Pages, create a project using **Direct Upload** and upload `frontend/dist/`. Choose an available project name; Cloudflare assigns a public `https://<project-name>.pages.dev` URL without requiring you to own a domain.
+3. In Supabase *Authentication > URL Configuration*, set the site URL to that public address and allow the `/welcome` redirect on the same host. Also allow `http://localhost:5173/welcome` and `http://127.0.0.1:5173/welcome` for local testing.
+4. Add the deployed HTTPS address as a URL-prefix property in Google Search Console and request indexing. Google decides when and whether to show it; indexing is not immediate or guaranteed. A custom domain such as `petnova.co` must be owned and pointed at Cloudflare before it can be used.
 
-## How the AI matching works
-Each report's first photo is converted in the browser to a 512-dimension CLIP vector and stored in `embedding`
-(pgvector). A search ranks found reports by cosine similarity, blended with distance (15%) and recency (10%).
-Categories: High Potential ≥ 0.88, Possible ≥ 0.78, otherwise Low Similarity. **These thresholds are starting
-points. Calibrate them with real photo pairs before relying on them.** Results are suggestions, never confirmed
-identities. If the model cannot load, reports are still saved, just without match data.
+After a new account confirms its email, PetNova offers to register a pet and upload photos, with an option to explore without registering one.
+
+## Rules the platform enforces
+* **Verified accounts.** Sign-up sends a confirmation e-mail. Until it is confirmed the user cannot sign in, and the database itself rejects every write from an unverified account (`is_verified()` in each policy).
+* **Any number of pets per account.** There is no limit.
+* **Photo must be a pet.** Every pet registration and every lost or found report is checked by AI: photos that are not an animal are rejected, and a photo that looks like a different species than the one selected is flagged.
+* **License number for every pet,** issued automatically and never changed:
+
+  `<species letter>-<BREED>-<6-character unique code>`, e.g. `D-LABRADOR-7K3M9Q`, `C-PERSIAN-4HX2NB`
+
+  | D dog | C cat | B bird | O cow | G goat | H horse | R rabbit | S sheep | P pig | X other |
+  |---|---|---|---|---|---|---|---|---|---|
+
+  Cow uses **O** because **C** belongs to cat. Anyone can look a license up from *Find a Pet*, and it is printed on the QR card and tag page. The code alphabet skips 0, O, 1 and I so it is easy to read aloud.
+
+## How matching and alerts work
+1. A **lost** report is compared with all found reports. A **found** report is compared with all lost reports **and every registered pet**, so an owner is warned even before they report the pet missing. A newly registered pet is also checked against existing found reports.
+2. Matches above the "Possible" threshold create AI-match records and notify both sides.
+3. **If nothing matches, every PetNova member is alerted** (members can opt out under Settings > Community alerts). People inside their chosen 1/5/10/25 km radius get the "nearby" alert as before.
+4. Alerts appear in the app instantly (live badge and toast), as phone notifications while the site is open, and, once push is configured, even when it is closed.
+
+AI results are **suggestions, not confirmed identities**. Thresholds are stored in the `ai_settings` table and editable by admins (*Admin > AI matching*). The defaults (0.88 high, 0.78 possible) are starting points, not measured values: calibrate them with real lost/found photo pairs before relying on them.
+
+## Mobile
+* Fully responsive with a bottom navigation bar, a large "+" report button, and phone-friendly forms (photos are shrunk before upload).
+* Registration, pet details, QR tags and alerts all work in the phone browser. On Android Chrome, *Settings > Install PetNova* adds it to the home screen. On iPhone use Share > Add to Home Screen (required by iOS before it allows notifications).
+* **Phone notifications.** Open Settings > "Enable alerts on this device". Out of the box this shows alerts while the site is open or in the background. For alerts when the app is fully closed:
+  1. Generate VAPID keys: `npx web-push generate-vapid-keys`. Put the public key in `VITE_VAPID_PUBLIC_KEY`.
+  2. `cd backend && supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:you@example.com WEBHOOK_SECRET=<random string>`
+  3. `cd backend && supabase functions deploy send-push --no-verify-jwt`
+  4. Dashboard > *Database > Webhooks*: new webhook on table `notifications`, event **Insert**, type *Supabase Edge Functions* (or HTTP) pointing to `send-push`, with header `x-webhook-secret: <the same string>`.
 
 ## Privacy
-* Contact numbers live in `report_private` (owner and admin only). Finders contact owners via in-app messages.
-* Report coordinates are rounded to ~110 m by a database trigger. Forms tell users to pick a landmark, not a home.
-* QR pages expose only name, breed, colour, marks, photo and the owner's first name.
-* All tables use Row Level Security. Users change only their own rows and cannot grant themselves admin.
+* Phone numbers live in `report_private` (owner and admin only). Finders contact owners through in-app messages.
+* Report coordinates are rounded to about 110 m by a database trigger. Forms tell users to pick a landmark, not a home.
+* QR and license pages expose only name, breed, colour, marks, photo, license and the owner's first name.
+* Notification helper functions cannot be called from the browser (spam protection).
 
-## Reference sites
-Features were planned from the brief's lists for BPAL Online and FindMyPet India. Those two sites could not be
-fetched during development, so nothing here claims to replicate their specific behaviour. Missing capabilities
-are implemented as new PetNova features. No code, logos or content were copied.
-
-## Known limits
-* Reports are auto-approved and moderated afterwards by admins (reject / delete). Change the default in the schema to `'pending'` to pre-moderate.
-* Browse filtering by distance runs client-side over the latest 500 reports per type. Move it to an RPC at larger scale.
-* WhatsApp sharing uses the official `wa.me` click-to-share link. Automated WhatsApp Business messaging needs a Meta business account and is not included.
-* Email/SMS notifications are not included. Alerts are in-app with realtime updates.
+## Known limits (please read)
+* **Nothing here has been run end to end yet.** The code was syntax-checked only, because the build environment had no network for installs. Expect a few small fixes on first run.
+* **AI accuracy is unmeasured.** CLIP is good at "is this a dog" and "do these two photos look alike", but telling two similar-looking dogs apart is hard. Treat matches as leads. Photo checks run in the user's browser when no AI service is set, so a determined user could bypass them. Use the Python service (with `SUPABASE_URL`/`SUPABASE_ANON_KEY` set) for stricter checks, and have admins moderate reports.
+* Phone verification by SMS OTP is not included (needs an SMS provider). E-mail verification is enforced.
+* WhatsApp uses the standard click-to-share link. Automated WhatsApp Business messages need a Meta business account.
+* The Python service uses CLIP ViT-B/32. A larger model is more accurate but needs a different vector size in the schema.
+* Reports are published immediately and moderated afterwards by admins.
+* Distance filtering in search runs in the browser over the latest 500 reports of each type.
