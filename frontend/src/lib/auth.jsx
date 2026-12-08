@@ -1,12 +1,15 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from './supabase';
 
 const Ctx = createContext(null);
 export const useAuth = () => useContext(Ctx);
 
 export function AuthProvider({ children }) {
+  const navigate = useNavigate();
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const loadProfile = useCallback(async (uid) => {
@@ -20,15 +23,23 @@ export function AuthProvider({ children }) {
       setSession(data.session);
       loadProfile(data.session?.user.id).finally(() => setLoading(false));
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecovery(true);
+        navigate('/reset-password', { replace: true });
+      } else if (event === 'SIGNED_OUT') {
+        setPasswordRecovery(false);
+      }
       loadProfile(s?.user.id);
     });
     return () => sub.subscription.unsubscribe();
-  }, [loadProfile]);
+  }, [loadProfile, navigate]);
 
   const value = {
     session, user: session?.user ?? null, profile, loading,
+    passwordRecovery,
+    finishPasswordRecovery: () => setPasswordRecovery(false),
     isAdmin: profile?.role === 'admin',
     refreshProfile: () => loadProfile(session?.user.id),
     signOut: () => supabase.auth.signOut(),

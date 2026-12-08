@@ -52,7 +52,7 @@ grant select, insert, update, delete on all tables in schema public to authentic
 After a new account confirms its email, PetNova offers to register a pet and upload photos, with an option to explore without registering one.
 
 ## Rules the platform enforces
-* **Verified accounts.** Sign-up sends a confirmation e-mail. Until it is confirmed the user cannot sign in, and the database itself rejects every write from an unverified account (`is_verified()` in each policy).
+* **Verified accounts.** Sign-up sends a confirmation e-mail. Until it is confirmed the user cannot sign in, and the database itself rejects every write from an unverified account (`is_verified()` in each policy). Use *Forgot password?* on the sign-in page to request a reset link; open it in the same browser to choose a new password.
 * **Any number of pets per account.** There is no limit.
 * **Photo must be a pet.** Every pet registration and every lost or found report is checked by AI: photos that are not an animal are rejected, and a photo that looks like a different species than the one selected is flagged.
 * **License number for every pet,** issued automatically and never changed:

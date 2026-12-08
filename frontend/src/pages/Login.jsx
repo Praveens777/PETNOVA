@@ -53,7 +53,7 @@ export default function Login() {
     if (!configured) return setMsg(CONFIGURATION_ERROR);
     if (!f.email) return setMsg('Enter your email first.');
     const { error } = await supabase.auth.resetPasswordForEmail(f.email, { redirectTo: window.location.origin });
-    setMsg(error ? error.message : 'Password reset email sent.');
+    setMsg(error ? error.message : 'Password reset email sent. Check your inbox and spam folder, then open the link in this browser.');
   }
 
   if (sent) {
