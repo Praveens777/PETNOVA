@@ -15,11 +15,19 @@ Frontend and backend are separate, so you can fix either one on its own.
 | `backend/ai-service/` | **Python** (FastAPI + PyTorch + CLIP) service: checks photos show a pet, detects species, creates match embeddings |
 
 ## Setup
-1. **Supabase.** Create a project. Under *Authentication > Providers > Email* make sure **Confirm email is ON** (verified accounts). In *SQL Editor* run `backend/supabase/schema.sql` on the fresh project.
-2. **Frontend.** Copy `frontend/.env.example` to `frontend/.env`, then run `npm install` and `npm run dev` from `frontend/`. The example contains the public URL and publishable key for PetNova's shared Supabase project, so registrations and reports from clones use the same database. The publishable key is intended for browser use; never put a `service_role` or secret key in the frontend or GitHub.
-3. **AI service (recommended).** See `backend/ai-service/README.md`. Set `VITE_AI_URL` to its address. Without it the app runs the same CLIP model inside the visitor's browser (about 90 MB download, cached afterwards).
-4. **Admin.** Sign up, confirm your e-mail, then in the SQL editor: `update profiles set role = 'admin' where id = '<your auth user id>';`
-5. **Deploy over HTTPS** (Vercel, Netlify, Cloudflare Pages...). Phones only allow installing, location, camera-style features and push on HTTPS. Add your site URL to *Authentication > URL Configuration* so verification links return to it.
+### Run a clone with PetNova's shared database
+1. Copy `frontend/.env.example` to `frontend/.env`. Its public Supabase URL and publishable key connect the clone to PetNova's shared database.
+2. From `frontend/`, run `npm install` and `npm run dev`.
+3. For a deployed clone, its URL must be allowed under the shared project's *Authentication > URL Configuration* so confirmation links can return to it.
+
+### Use your own Supabase project
+1. Create a Supabase project. Under *Authentication > Providers > Email*, make sure **Confirm email is ON**. In *SQL Editor*, run `backend/supabase/schema.sql` on the new project.
+2. Copy `frontend/.env.example` to `frontend/.env`, then replace `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` with that project's URL and public publishable key. Never put a `service_role` or secret key in the frontend or GitHub.
+3. From `frontend/`, run `npm install` and `npm run dev`.
+
+**AI service (optional).** See `backend/ai-service/README.md`. Set `VITE_AI_URL` to its address. Without it the app runs the CLIP model inside the visitor's browser (about 90 MB download, cached afterwards).
+
+**Admin for a project you own.** Sign up and confirm your e-mail, then in that project's SQL Editor run `update profiles set role = 'admin' where id = '<your auth user id>';`. Do not run this against the shared project unless you own it.
 
 If the schema was already run before its table grants were added, do not rerun the full schema; run these grants in the Supabase SQL Editor. Row-level security policies still control which rows and actions are allowed:
 
@@ -38,7 +46,7 @@ grant select, insert, update, delete on all tables in schema public to authentic
 ### Free Cloudflare Pages launch
 1. Build the configured frontend with `npm run build` from `frontend/`.
 2. In Cloudflare Pages, create a project using **Direct Upload** and upload `frontend/dist/`. Choose an available project name; Cloudflare assigns a public `https://<project-name>.pages.dev` URL without requiring you to own a domain.
-3. In Supabase *Authentication > URL Configuration*, set the site URL to that public address and allow the `/welcome` redirect on the same host. Also allow `http://localhost:5173/welcome` and `http://127.0.0.1:5173/welcome` for local testing.
+3. In Supabase *Authentication > URL Configuration*, add the deployed address and allow its `/welcome` redirect. Also allow `http://localhost:5173/welcome` and `http://127.0.0.1:5173/welcome` for local testing. If using the shared database, these changes require access to the PetNova Supabase project.
 4. Add the deployed HTTPS address as a URL-prefix property in Google Search Console and request indexing. Google decides when and whether to show it; indexing is not immediate or guaranteed. A custom domain such as `petnova.co` must be owned and pointed at Cloudflare before it can be used.
 
 After a new account confirms its email, PetNova offers to register a pet and upload photos, with an option to explore without registering one.
