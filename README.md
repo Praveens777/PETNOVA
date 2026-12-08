@@ -43,11 +43,11 @@ grant select, insert, update, delete on all tables in schema public to authentic
 * Do not upload `frontend/.env`, `node_modules/`, `dist/`, Python virtual environments, or any service-role, webhook, or VAPID private key. `.gitignore` excludes local environment files and generated dependencies/build output.
 * The Supabase URL and publishable key in `.env.example` are public browser configuration. Since the repository is intended to be cloned, every clone using them writes to the same Supabase project; never replace the publishable key with a `service_role` key.
 
-### Free Cloudflare Pages launch
-1. Build the configured frontend with `npm run build` from `frontend/`.
-2. In Cloudflare Pages, create a project using **Direct Upload** and upload `frontend/dist/`. Choose an available project name; Cloudflare assigns a public `https://<project-name>.pages.dev` URL without requiring you to own a domain.
-3. In Supabase *Authentication > URL Configuration*, add the deployed address and allow its `/welcome` redirect. Also allow `http://localhost:5173/welcome` and `http://127.0.0.1:5173/welcome` for local testing. If using the shared database, these changes require access to the PetNova Supabase project.
-4. Add the deployed HTTPS address as a URL-prefix property in Google Search Console and request indexing. Google decides when and whether to show it; indexing is not immediate or guaranteed. A custom domain such as `petnova.co` must be owned and pointed at Cloudflare before it can be used.
+### Cloudflare Pages deployment
+1. Connect the GitHub repository to Cloudflare Pages and set the root directory to `frontend`, the build command to `npm run build`, and the build output directory to `dist`.
+2. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as build environment variables using the public values in `frontend/.env.example`. Never use a `service_role` key or any other secret in frontend code or build variables.
+3. The current public deployment is <https://petnova-civic-ai-p.pages.dev>. In Supabase *Authentication > URL Configuration*, set the Site URL to the deployed address and add `https://petnova-civic-ai-p.pages.dev/**` to the allowed redirect URLs. Keep local redirect URLs for local testing. If using the shared database, changes require access to the PetNova Supabase project.
+4. Cloudflare Pages automatically builds and deploys commits pushed to the connected production branch. Add the deployed HTTPS address as a URL-prefix property in Google Search Console and request indexing if desired; Google decides when and whether to show it. A custom domain must be owned and pointed at Cloudflare before it can be used.
 
 After a new account confirms its email, PetNova offers to register a pet and upload photos, with an option to explore without registering one.
 
