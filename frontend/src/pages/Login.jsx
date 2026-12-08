@@ -1,0 +1,96 @@
+import { useState } from 'react';
+import { useNavigate, useLocation, Navigate } from 'react-router-dom';
+import { configured, supabase } from '../lib/supabase';
+import { useAuth } from '../lib/auth';
+import { Field } from '../components/Common';
+
+const PHONE = /^(\+91[\s-]?)?[6-9]\d{9}$/;
+const CONFIGURATION_ERROR = 'Account services are not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to frontend/.env, then restart the app.';
+
+export default function Login() {
+  const { user } = useAuth();
+  const nav = useNavigate();
+  const from = useLocation().state?.from || '/dashboard';
+  const [mode, setMode] = useState('login');
+  const [f, setF] = useState({ email: '', password: '', full_name: '', phone: '' });
+  const [msg, setMsg] = useState('');
+  const [sent, setSent] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  if (user?.email_confirmed_at) return <Navigate to={from} replace />;
+  if (user) return <Navigate to="/verify" replace />;
+
+  async function submit(e) {
+    e.preventDefault(); setMsg(''); setUnconfirmed(false);
+    if (!configured) return setMsg(CONFIGURATION_ERROR);
+    if (mode === 'signup' && !PHONE.test(f.phone.trim())) return setMsg('Enter a valid 10-digit Indian mobile number.');
+    setBusy(true);
+    try {
+      const res = mode === 'login'
+        ? await supabase.auth.signInWithPassword({ email: f.email, password: f.password })
+        : await supabase.auth.signUp({ email: f.email, password: f.password, options: { emailRedirectTo: `${window.location.origin}/welcome`, data: { full_name: f.full_name, phone: f.phone.trim() } } });
+      if (res.error) {
+        if (/confirm/i.test(res.error.message)) setUnconfirmed(true);
+        return setMsg(res.error.message);
+      }
+      if (mode === 'signup' && !res.data.session) return setSent(true);   // account created, waiting for e-mail confirmation
+      nav(mode === 'signup' ? '/welcome' : from);
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : 'Could not reach the account service. Check your connection and Supabase configuration.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const resend = async () => {
+    if (!configured) return setMsg(CONFIGURATION_ERROR);
+    const { error } = await supabase.auth.resend({ type: 'signup', email: f.email, options: { emailRedirectTo: `${window.location.origin}/welcome` } });
+    setMsg(error ? error.message : 'Verification e-mail sent again. Check your inbox and spam folder.');
+  };
+
+  async function reset() {
+    if (!configured) return setMsg(CONFIGURATION_ERROR);
+    if (!f.email) return setMsg('Enter your email first.');
+    const { error } = await supabase.auth.resetPasswordForEmail(f.email, { redirectTo: window.location.origin });
+    setMsg(error ? error.message : 'Password reset email sent.');
+  }
+
+  if (sent) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-16">
+        <div className="card space-y-4 text-center">
+          <p className="text-5xl">📬</p>
+          <h1 className="text-3xl font-extrabold">Verify your email</h1>
+          <p className="text-cocoa-soft">We sent a confirmation link to <b>{f.email}</b>. Open it on this phone or computer to verify your account. You&apos;ll then be invited to add pet photos or explore PetNova.</p>
+          {msg && <p className="rounded-2xl bg-sand p-3 text-sm">{msg}</p>}
+          <button onClick={resend} className="btn-ghost w-full">Resend e-mail</button>
+          <button onClick={() => { setSent(false); setMode('login'); setMsg(''); }} className="btn-primary w-full">I verified, sign in</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-md px-4 py-16">
+      <form onSubmit={submit} className="card space-y-4">
+        <h1 className="text-3xl font-extrabold">{mode === 'login' ? 'Welcome back' : 'Join PetNova'}</h1>
+        {!configured && <p role="alert" className="rounded-2xl bg-amber-100 p-3 text-sm">Account service is not configured. Add your Supabase project URL and public anon key to <code>frontend/.env</code>, then restart the app.</p>}
+        {mode === 'signup' && <>
+          <Field label="Full name"><input className="input" required autoComplete="name" value={f.full_name} onChange={set('full_name')} /></Field>
+          <Field label="Mobile number" hint="Private. Never shown publicly."><input className="input" required type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={f.phone} onChange={set('phone')} /></Field>
+        </>}
+        <Field label="Email"><input type="email" className="input" required autoComplete="email" value={f.email} onChange={set('email')} /></Field>
+        <Field label="Password" hint={mode === 'signup' ? 'At least 8 characters.' : undefined}><input type="password" minLength={mode === 'signup' ? 8 : 6} className="input" required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} /></Field>
+        {msg && <p className="rounded-2xl bg-sand p-3 text-sm">{msg}</p>}
+        {unconfirmed && <button type="button" onClick={resend} className="btn-ghost w-full">Resend verification e-mail</button>}
+        <button className="btn-primary w-full" disabled={busy || !configured}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button>
+        <div className="flex justify-between text-sm font-bold text-nova">
+          <button type="button" onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setMsg(''); }}>{mode === 'login' ? 'Create an account' : 'I already have an account'}</button>
+          {mode === 'login' && <button type="button" onClick={reset}>Forgot password?</button>}
+        </div>
+        {mode === 'signup' && <p className="text-xs text-cocoa-soft">After sign-up you must confirm your e-mail before you can register pets, file reports or contact other members. One account can register any number of pets.</p>}
+      </form>
+    </div>
+  );
+}
