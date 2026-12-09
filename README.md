@@ -52,11 +52,11 @@ For an existing project, do not rerun `schema.sql`; deploy the updated Cloudflar
 
 After a new account confirms its email, PetNova offers to register a pet and upload photos, with an option to explore without registering one.
 
-The public Registered Pets directory shows only pets whose photos passed the server-side pet/species check. Existing pets must be re-verified by their owner before they appear. This check is not identity or ownership verification.
+The public Registered Pets directory shows AI photo-checked and unverified pets in separate columns. Unverified listings are owner-submitted and have not passed the server-side pet/species check. Owner email/contact details, microchips, and precise location are not shown.
 
 ## Rules the platform enforces
 * **Verified accounts.** Sign-up sends a confirmation e-mail. Until it is confirmed the user cannot sign in, and the database itself rejects every write from an unverified account (`is_verified()` in each policy). Use *Forgot password?* on the sign-in page to request a reset link; open it in the same browser to choose a new password.
-* **Any number of pets per account.** There is no limit.
+* **Up to five pets per account.** The app shows how many you have registered and enforces the limit in both the server function and database.
 * **Verified pet registration.** Every registration photo is checked by Cloudflare's vision model against the selected species. If any photo fails the check or Cloudflare AI is unavailable or out of free quota, registration is blocked and no license is issued.
 * **License number for every pet,** issued automatically and never changed:
 

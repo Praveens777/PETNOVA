@@ -29,6 +29,7 @@ export default function Dashboard() {
 }
 
 const H = ({ children }) => <h1 className="mb-6 text-3xl font-extrabold">{children}</h1>;
+const MAX_PETS_PER_ACCOUNT = 5;
 
 function useRows(fn, deps = []) {
   const [rows, setRows] = useState(null);
@@ -60,8 +61,10 @@ function Pets() {
   const [f, setF] = useState({ name: '', species: 'Dog', breed: '', color: '', age: '', gender: '', marks: '', microchip: '' });
   const [files, setFiles] = useState([]);
   const [err, setErr] = useState('');
+  const petLimitReached = rows?.length >= MAX_PETS_PER_ACCOUNT;
   async function add(e) {
     e.preventDefault(); setErr('');
+    if (petLimitReached) return setErr(`Each account can register up to ${MAX_PETS_PER_ACCOUNT} pets.`);
     if (!files.length) return setErr('Add at least one clear photo. AI uses it to verify the pet and to match it if it is ever lost.');
     try {
       setBusy('Secure AI is checking each photo against the selected animal type…');
@@ -91,9 +94,10 @@ function Pets() {
         <Field label="Microchip ID" hint="Optional: the ID from your vet or microchip paperwork. Leave blank if your pet has no chip."><input className="input" value={f.microchip} onChange={(e) => setF({ ...f, microchip: e.target.value })} /></Field>
       </div>
       <PhotoInput files={files} setFiles={setFiles} max={3} required />
-      <p className="text-xs text-cocoa-soft">Add up to 3 photos (face, side, full body). Server-side AI checks every photo against the selected animal type; registration is blocked if the check is unavailable or any photo fails. You can register as many pets as you like. Each approved pet gets a unique license number ({Object.entries(SPECIES_CODES).map(([s, c]) => `${c} = ${s}`).join(', ')}).</p>
+      <p className="text-xs text-cocoa-soft">Register up to {MAX_PETS_PER_ACCOUNT} pets per account{rows ? ` (${rows.length}/${MAX_PETS_PER_ACCOUNT} registered)` : ''}. Add up to 3 photos (face, side, full body). Server-side AI checks every photo against the selected animal type; registration is blocked if the check is unavailable or any photo fails. Each approved pet gets a unique license number ({Object.entries(SPECIES_CODES).map(([s, c]) => `${c} = ${s}`).join(', ')}).</p>
       <p className="text-xs text-cocoa-soft">After verification, the pet’s name, species, breed, color, age, gender, photo, and license are public. Your email, contact details, microchip ID, and location are not shown.</p>
-      {err && <p className="rounded-2xl bg-red-100 p-3 text-sm text-red-700">{err}</p>}<button className="btn-primary" disabled={!!busy}>{busy || 'Register & create QR tag'}</button></form>
+      {petLimitReached && <p className="rounded-2xl bg-amber-100 p-3 text-sm text-amber-800">You have reached the 5-pet limit for this account.</p>}
+      {err && <p className="rounded-2xl bg-red-100 p-3 text-sm text-red-700">{err}</p>}<button className="btn-primary" disabled={!!busy || !rows || petLimitReached}>{busy || 'Register & create QR tag'}</button></form>
     {!rows ? <Spinner /> : rows.length === 0 ? <Empty>No pets registered yet.</Empty> : <div className="grid gap-4 md:grid-cols-2">{rows.map((p) => (
       <div key={p.id} className="card flex gap-4 !p-4"><img src={p.photo_url || placeholderImg} alt="" className="h-24 w-24 rounded-2xl object-cover" /><div className="min-w-0 flex-1"><p className="text-lg font-extrabold">{p.name}</p><p className="text-sm text-cocoa-soft">{[p.species, p.breed, p.color].filter(Boolean).join(' · ')}</p>
         {p.ai_verified_at && <button className="block max-w-full truncate font-mono text-xs font-bold text-nova" title="Copy license number" onClick={async () => toast((await copyText(p.license_no)) ? 'License copied' : p.license_no, { type: 'success' })}>🪪 {p.license_no}</button>}

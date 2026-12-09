@@ -55,8 +55,9 @@ export async function requireVerifiedUser(request, env) {
     response = await fetch(`${env.SUPABASE_URL.replace(/\/$/, '')}/auth/v1/user`, {
       headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: authorization },
     });
-  } catch {
-    throw new ApiError(503, 'Your sign-in could not be checked. Please try again.');
+  } catch (error) {
+    console.error('Cloudflare Pages could not reach Supabase Auth:', error);
+    throw new ApiError(503, 'Cloudflare could not reach Supabase Auth. Check that Production SUPABASE_URL is the exact project URL, then redeploy.');
   }
   if (!response.ok) throw new ApiError(401, 'Your sign-in session is invalid. Please sign in again.');
 

@@ -10,6 +10,18 @@ alter table pets add column if not exists ai_verified_at timestamptz;
 alter table pets add column if not exists embedding_model text not null default 'clip-vit-base-patch32';
 alter table lost_reports add column if not exists embedding_model text not null default 'clip-vit-base-patch32';
 alter table found_reports add column if not exists embedding_model text not null default 'clip-vit-base-patch32';
+create or replace function enforce_pet_account_limit() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform pg_advisory_xact_lock(hashtextextended(new.owner_id::text, 0));
+  if (select count(*) from public.pets where owner_id = new.owner_id) >= 5 then
+    raise exception using errcode = 'P0001', message = 'Each account can register up to 5 pets.';
+  end if;
+  return new;
+end $$;
+revoke all on function enforce_pet_account_limit() from public, anon, authenticated;
+drop trigger if exists pets_account_limit on pets;
+create trigger pets_account_limit before insert on pets for each row execute function enforce_pet_account_limit();
 alter table qr_scans add column if not exists is_report boolean not null default false;
 create index if not exists qr_scans_qr_time_idx on qr_scans (qr_id, scanned_at desc);
 create index if not exists pets_verified_created_idx on pets (created_at desc) where ai_verified_at is not null;
@@ -81,9 +93,8 @@ end $$;
 create or replace function public_pet_directory(p_limit int default 50, p_offset int default 0)
 returns table (id uuid, name text, species text, breed text, color text, age text, gender text, photo_url text, license_no text, ai_verified boolean)
 language sql stable security definer set search_path = public as $$
-  select p.id, p.name, p.species, p.breed, p.color, p.age, p.gender, p.photo_url, p.license_no, true
+  select p.id, p.name, p.species, p.breed, p.color, p.age, p.gender, p.photo_url, p.license_no, p.ai_verified_at is not null
   from pets p
-  where p.ai_verified_at is not null
   order by p.created_at desc, p.id
   limit least(greatest(coalesce(p_limit, 50), 1), 100)
   offset greatest(coalesce(p_offset, 0), 0)
@@ -263,3 +274,5 @@ begin
     execute format('grant execute on function %s to authenticated', r.sig);
   end loop;
 end $$;
+
+notify pgrst, 'reload schema';

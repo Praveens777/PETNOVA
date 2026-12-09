@@ -20,9 +20,34 @@ const PET_FIELDS = {
   marks: 300,
   microchip: 100,
 };
+const MAX_PETS_PER_ACCOUNT = 5;
 
 function value(formData, key) {
   return String(formData.get(key) || '').trim();
+}
+
+async function ensurePetCapacity(env, ownerId) {
+  let response;
+  try {
+    response = await fetch(
+      `${supabaseBase(env)}/rest/v1/pets?owner_id=eq.${encodeURIComponent(ownerId)}&select=id&limit=${MAX_PETS_PER_ACCOUNT}`,
+      { headers: serviceHeaders(env) },
+    );
+  } catch {
+    throw new ApiError(503, 'Could not check your registered pets. Please try again.');
+  }
+  if (!response.ok) throw new ApiError(503, 'Could not check your registered pets. Please try again.');
+
+  let pets;
+  try {
+    pets = await response.json();
+  } catch {
+    throw new ApiError(503, 'Could not check your registered pets. Please try again.');
+  }
+  if (!Array.isArray(pets)) throw new ApiError(503, 'Could not check your registered pets. Please try again.');
+  if (pets.length >= MAX_PETS_PER_ACCOUNT) {
+    throw new ApiError(409, `Each account can register up to ${MAX_PETS_PER_ACCOUNT} pets.`);
+  }
 }
 
 async function uploadPhoto(env, ownerId, petId, image) {
@@ -66,6 +91,7 @@ export async function onRequestPost({ request, env }) {
     const ownerId = await requireVerifiedUser(request, env);
     requireServiceConfig(env);
     await requireEmbeddingSchema(env, 'pets');
+    await ensurePetCapacity(env, ownerId);
     const formData = await request.formData();
     const images = await readImages(formData, 1, 3);
     const name = value(formData, 'name');
@@ -109,6 +135,10 @@ export async function onRequestPost({ request, env }) {
     if (!response.ok) {
       await removePhoto(env, uploadedPath);
       uploadedPath = '';
+      const databaseError = await response.json().catch(() => ({}));
+      if (databaseError.message === `Each account can register up to ${MAX_PETS_PER_ACCOUNT} pets.`) {
+        throw new ApiError(409, databaseError.message);
+      }
       if (response.status === 429) throw new ApiError(429, 'You have reached the daily pet registration limit. Please try again tomorrow.');
       throw new ApiError(502, 'The verified pet could not be saved. Please try again.');
     }

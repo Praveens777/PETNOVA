@@ -43,7 +43,7 @@ $$;
 -- ============ PETS, LICENSES & QR ============
 create table pets (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references profiles on delete cascade,   -- no limit: one account can register any number of pets
+  owner_id uuid not null references profiles on delete cascade,
   name text not null, species text not null, breed text, color text, age text, gender text,
   marks text, microchip text, photo_url text,
   embedding vector(512),
@@ -52,6 +52,17 @@ create table pets (
   ai_verified_at timestamptz,
   created_at timestamptz default now()
 );
+create or replace function enforce_pet_account_limit() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform pg_advisory_xact_lock(hashtextextended(new.owner_id::text, 0));
+  if (select count(*) from public.pets where owner_id = new.owner_id) >= 5 then
+    raise exception using errcode = 'P0001', message = 'Each account can register up to 5 pets.';
+  end if;
+  return new;
+end $$;
+revoke all on function enforce_pet_account_limit() from public, anon, authenticated;
+create trigger pets_account_limit before insert on pets for each row execute function enforce_pet_account_limit();
 create index pets_verified_created_idx on pets (created_at desc) where ai_verified_at is not null;
 
 -- License format:  <species letter>-<BREED>-<6-char unique code>   e.g. D-LABRADOR-7K3M9Q
@@ -413,9 +424,8 @@ end $$;
 create or replace function public_pet_directory(p_limit int default 50, p_offset int default 0)
 returns table (id uuid, name text, species text, breed text, color text, age text, gender text, photo_url text, license_no text, ai_verified boolean)
 language sql stable security definer set search_path = public as $$
-  select p.id, p.name, p.species, p.breed, p.color, p.age, p.gender, p.photo_url, p.license_no, true
+  select p.id, p.name, p.species, p.breed, p.color, p.age, p.gender, p.photo_url, p.license_no, p.ai_verified_at is not null
   from pets p
-  where p.ai_verified_at is not null
   order by p.created_at desc, p.id
   limit least(greatest(coalesce(p_limit, 50), 1), 100)
   offset greatest(coalesce(p_offset, 0), 0)
