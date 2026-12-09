@@ -12,6 +12,7 @@ import Verify from './pages/Verify';
 import ReportHub from './pages/ReportHub';
 import ReportPet from './pages/ReportPet';
 import Pets from './pages/Pets';
+import RegisteredPets from './pages/RegisteredPets';
 import PetDetails from './pages/PetDetails';
 import Match from './pages/Match';
 import Sighting from './pages/Sighting';
@@ -41,6 +42,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                 <Route path="/report" element={<ReportHub />} />
                 <Route path="/report/:kind" element={<Protected><ReportPet /></Protected>} />
                 <Route path="/pets" element={<Pets />} />
+                <Route path="/registered-pets" element={<RegisteredPets />} />
                 <Route path="/pets/:kind/:id" element={<PetDetails />} />
                 <Route path="/match" element={<Protected><Match /></Protected>} />
                 <Route path="/sighting/:lostId?" element={<Protected><Sighting /></Protected>} />

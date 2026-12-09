@@ -20,7 +20,7 @@ export default function Sighting() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { supabase.from('lost_reports').select('id,pet_name,species,locality,report_code').eq('status', 'approved').order('created_at', { ascending: false }).limit(100).then(({ data }) => setLostOptions(data || [])); }, []);
+  useEffect(() => { supabase.from('lost_reports').select('id,pet_name,species,locality,report_code,status,created_at').eq('status', 'approved').order('created_at', { ascending: false }).limit(100).then(({ data }) => setLostOptions(data || [])); }, []);
 
   async function submit(e) {
     e.preventDefault(); setErr('');

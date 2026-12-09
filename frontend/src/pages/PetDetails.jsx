@@ -14,8 +14,9 @@ export default function PetDetails() {
   const [sp] = useSearchParams();
   const { user } = useAuth();
   const toast = useToast();
-  const result = useLocation().state?.result;   // { matches, broadcast } from the AI matching step right after reporting
+  const result = useLocation().state?.result;
   const [r, setR] = useState(null);
+  const [mine, setMine] = useState(false);
   const [sightings, setSightings] = useState([]);
   const [img, setImg] = useState(0);
   const [msg, setMsg] = useState('');
@@ -24,16 +25,19 @@ export default function PetDetails() {
   const table = kind === 'lost' ? 'lost_reports' : 'found_reports';
   const lost = kind === 'lost';
 
-  const load = () => supabase.from(table).select('*').eq('id', id).maybeSingle().then(({ data }) => setR(data || false));
+  const publicColumns = lost
+    ? 'id,report_code,pet_id,pet_name,species,breed,age,gender,color,marks,collar,last_seen,city,locality,landmark,lat,lng,photos,status,is_demo,created_at'
+    : 'id,report_code,species,breed,age,gender,color,marks,collar,condition,has_pet,found_at,city,locality,landmark,lat,lng,photos,status,is_demo,created_at';
+  const load = () => supabase.from(table).select(publicColumns).eq('id', id).maybeSingle().then(({ data }) => setR(data || false));
   useEffect(() => {
     load();
-    if (lost) supabase.from('sightings').select('*').eq('lost_report_id', id).order('seen_at', { ascending: false }).then(({ data }) => setSightings(data || []));
+    if (user) supabase.from(table).select('id').eq('id', id).eq('owner_id', user.id).maybeSingle().then(({ data }) => setMine(!!data));
+    if (lost) supabase.from('sightings').select('id,lost_report_id,photo,lat,lng,seen_at,created_at').eq('lost_report_id', id).order('seen_at', { ascending: false }).then(({ data }) => setSightings(data || []));
     if (user) supabase.from('saved_pets').select('report_id').eq('user_id', user.id).eq('report_id', id).then(({ data }) => setSaved(!!data?.length));
   }, [id, kind, user]); // eslint-disable-line
 
   if (r === null) return <Spinner />;
   if (r === false) return <Empty>This report was not found or is no longer public.</Empty>;
-  const mine = user?.id === r.owner_id;
   const title = lost ? r.pet_name || `Missing ${r.species}` : `Found ${r.breed || r.species}`;
   const date = lost ? r.last_seen : r.found_at;
 
@@ -71,7 +75,7 @@ export default function PetDetails() {
   }
 
   const rows = [['Report ID', r.report_code], ['Animal', r.species], ['Breed', r.breed], ['Age', r.age], ['Gender', r.gender], ['Colour', r.color], ['Identification marks', r.marks], ['Collar', r.collar],
-    lost && ['Microchip ID', r.microchip], !lost && ['Condition', r.condition], !lost && ['Finder has the pet', r.has_pet ? 'Yes' : 'No'], [lost ? 'Last seen' : 'Found', fmtDate(date)],
+    !lost && ['Condition', r.condition], !lost && ['Finder has the pet', r.has_pet ? 'Yes' : 'No'], [lost ? 'Last seen' : 'Found', fmtDate(date)],
     ['Location', [r.locality, r.landmark, r.city].filter(Boolean).join(', ')]].filter((x) => x && x[1]);
 
   return (
@@ -81,7 +85,7 @@ export default function PetDetails() {
           <p><b>Report published.</b> Share it on WhatsApp now, the first hours matter most.</p>
           {result && (result.matches > 0
             ? <p>🤖 AI found <b>{result.matches}</b> possible match{result.matches > 1 ? 'es' : ''} and the owners were notified. These are suggestions, not confirmed identities.</p>
-            : <p>🤖 No similar pet found yet, so we alerted <b>{result.broadcast}</b> PetNova member{result.broadcast === 1 ? '' : 's'} to look out. You will be notified if a match appears.</p>)}
+            : <p>🤖 No match was found yet. Only owners involved in a possible match receive an AI match notification.</p>)}
         </div>
       )}
       <div className="grid gap-8 lg:grid-cols-2">
@@ -93,7 +97,6 @@ export default function PetDetails() {
           <div className="flex items-center gap-2"><StatusBadge kind={kind} status={r.status} />{r.is_demo && <span className="badge bg-sand">Demo data</span>}{r.status === 'rejected' && <span className="badge bg-red-100 text-red-700">Rejected</span>}</div>
           <h1 className="text-4xl font-extrabold">{title}</h1>
           <dl className="card divide-y divide-cocoa/10 !p-2">{rows.map(([k, v]) => <div key={k} className="grid grid-cols-3 gap-2 px-4 py-2 text-sm"><dt className="font-bold text-cocoa-soft">{k}</dt><dd className="col-span-2">{v}</dd></div>)}</dl>
-          {r.description && <p className="text-cocoa-soft">{r.description}</p>}
           <div className="flex flex-wrap gap-3">
             <ShareButton kind={kind} r={r} />
             <button onClick={copyLink} className="btn-ghost"><Copy className="h-4 w-4" />Copy link</button>
@@ -126,7 +129,7 @@ export default function PetDetails() {
         <div className="mt-10">
           <h2 className="mb-4 text-2xl font-extrabold">Sightings ({sightings.length})</h2>
           {sightings.length === 0 ? <Empty>No sightings yet.</Empty> : <div className="grid gap-4 md:grid-cols-3">{sightings.map((s) => (
-            <div key={s.id} className="card !p-4">{s.photo && <img src={s.photo} alt="" className="mb-2 h-32 w-full rounded-2xl object-cover" />}<p className="text-sm font-bold">{fmtDate(s.seen_at)}</p><p className="text-sm text-cocoa-soft">{s.description}</p></div>))}</div>}
+            <div key={s.id} className="card !p-4">{s.photo && <img src={s.photo} alt="" className="mb-2 h-32 w-full rounded-2xl object-cover" />}<p className="text-sm font-bold">{fmtDate(s.seen_at)}</p></div>))}</div>}
         </div>
       )}
     </div>

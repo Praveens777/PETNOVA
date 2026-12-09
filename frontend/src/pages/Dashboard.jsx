@@ -7,10 +7,10 @@ import { Field, PhotoInput, PetCard, Empty, Spinner } from '../components/Common
 import { MapPicker } from '../components/Map';
 import { useToast } from '../components/Toast';
 import { useNotifications } from '../lib/notifications';
-import { analyzePhotos, assertPets, toVector } from '../lib/ai';
+import { registerPetWithAi, verifyRegisteredPetWithAi } from '../lib/ai';
 import { alertsState, disableAlerts, enableAlerts } from '../lib/push';
 import { useInstall } from '../lib/install';
-import { SPECIES, SPECIES_CODES, compressImage, copyText, esc, fmtDate, uploadPhotos, placeholderImg } from '../lib/util';
+import { SPECIES, SPECIES_CODES, compressImage, copyText, esc, fmtDate, placeholderImg } from '../lib/util';
 
 const TABS = [['profile', 'My Profile'], ['pets', 'My Pets'], ['lost', 'Lost Reports'], ['found', 'Found Reports'], ['sightings', 'My Sightings'], ['matches', 'AI Matches'],
   ['qr', 'QR Codes'], ['scans', 'QR Scan History'], ['notifications', 'Notifications'], ['messages', 'Messages'], ['saved', 'Saved Pets'], ['settings', 'Settings']];
@@ -54,7 +54,9 @@ function Pets() {
   const { user } = useAuth();
   const toast = useToast();
   const [busy, setBusy] = useState('');
-  const [rows, reload] = useRows(() => supabase.from('pets').select('id,name,species,breed,color,photo_url,license_no').eq('owner_id', user.id).order('created_at', { ascending: false }));
+  const [verifying, setVerifying] = useState('');
+  const [verifyErrors, setVerifyErrors] = useState({});
+  const [rows, reload] = useRows(() => supabase.from('pets').select('id,name,species,breed,color,photo_url,license_no,ai_verified_at').eq('owner_id', user.id).order('created_at', { ascending: false }));
   const [f, setF] = useState({ name: '', species: 'Dog', breed: '', color: '', age: '', gender: '', marks: '', microchip: '' });
   const [files, setFiles] = useState([]);
   const [err, setErr] = useState('');
@@ -62,19 +64,22 @@ function Pets() {
     e.preventDefault(); setErr('');
     if (!files.length) return setErr('Add at least one clear photo. AI uses it to verify the pet and to match it if it is ever lost.');
     try {
-      setBusy('Checking that the photo shows a pet (first run downloads the AI model)…');
+      setBusy('Secure AI is checking each photo against the selected animal type…');
       const prepared = await Promise.all(files.map((x) => compressImage(x)));
-      const ai = await analyzePhotos(prepared);
-      assertPets(ai, f.species);
-      setBusy('Saving…');
-      const photos = await uploadPhotos(prepared, user.id, 'pets');
-      const { data, error } = await supabase.from('pets').insert({ ...f, owner_id: user.id, photo_url: photos[0], embedding: toVector(ai.embedding) }).select().single();
-      if (error) throw error;
-      await supabase.from('qr_codes').insert({ pet_id: data.id }); // every pet gets a QR code on registration
+      const data = await registerPetWithAi(prepared, f);
       const { data: n } = await supabase.rpc('process_pet', { pid: data.id });
       toast(n > 0 ? `${data.name} registered. ${n} found pet${n > 1 ? 's look' : ' looks'} similar, check your alerts.` : `${data.name} registered. License ${data.license_no}`, { type: 'success' });
       setF({ ...f, name: '', breed: '', color: '', marks: '', microchip: '' }); setFiles([]); reload();
     } catch (x) { setErr(x.message); } finally { setBusy(''); }
+  }
+  async function verify(pet, selectedFiles = []) {
+    setVerifying(pet.id); setVerifyErrors((errors) => ({ ...errors, [pet.id]: '' }));
+    try {
+      const prepared = await Promise.all(selectedFiles.map((file) => compressImage(file)));
+      await verifyRegisteredPetWithAi(pet.id, prepared);
+      toast(`${pet.name} passed the AI check and is now eligible for the public pet directory.`, { type: 'success' });
+      reload();
+    } catch (x) { setVerifyErrors((errors) => ({ ...errors, [pet.id]: x.message })); } finally { setVerifying(''); }
   }
   return <><H>My Registered Pets</H>
     <form onSubmit={add} className="card mb-6 space-y-4"><h2 className="font-extrabold">Register a pet</h2>
@@ -86,11 +91,20 @@ function Pets() {
         <Field label="Microchip ID" hint="Optional: the ID from your vet or microchip paperwork. Leave blank if your pet has no chip."><input className="input" value={f.microchip} onChange={(e) => setF({ ...f, microchip: e.target.value })} /></Field>
       </div>
       <PhotoInput files={files} setFiles={setFiles} max={3} required />
-      <p className="text-xs text-cocoa-soft">Add up to 3 photos (face, side, full body). AI confirms they show a pet and uses them for accurate matching. You can register as many pets as you like. Each gets a unique license number: species letter, breed, then a unique code ({Object.entries(SPECIES_CODES).map(([s, c]) => `${c} = ${s}`).join(', ')}).</p>
+      <p className="text-xs text-cocoa-soft">Add up to 3 photos (face, side, full body). Server-side AI checks every photo against the selected animal type; registration is blocked if the check is unavailable or any photo fails. You can register as many pets as you like. Each approved pet gets a unique license number ({Object.entries(SPECIES_CODES).map(([s, c]) => `${c} = ${s}`).join(', ')}).</p>
+      <p className="text-xs text-cocoa-soft">After verification, the pet’s name, species, breed, color, age, gender, photo, and license are public. Your email, contact details, microchip ID, and location are not shown.</p>
       {err && <p className="rounded-2xl bg-red-100 p-3 text-sm text-red-700">{err}</p>}<button className="btn-primary" disabled={!!busy}>{busy || 'Register & create QR tag'}</button></form>
     {!rows ? <Spinner /> : rows.length === 0 ? <Empty>No pets registered yet.</Empty> : <div className="grid gap-4 md:grid-cols-2">{rows.map((p) => (
       <div key={p.id} className="card flex gap-4 !p-4"><img src={p.photo_url || placeholderImg} alt="" className="h-24 w-24 rounded-2xl object-cover" /><div className="min-w-0 flex-1"><p className="text-lg font-extrabold">{p.name}</p><p className="text-sm text-cocoa-soft">{[p.species, p.breed, p.color].filter(Boolean).join(' · ')}</p>
-        <button className="block max-w-full truncate font-mono text-xs font-bold text-nova" title="Copy license number" onClick={async () => toast((await copyText(p.license_no)) ? 'License copied' : p.license_no, { type: 'success' })}>🪪 {p.license_no}</button>
+        {p.ai_verified_at && <button className="block max-w-full truncate font-mono text-xs font-bold text-nova" title="Copy license number" onClick={async () => toast((await copyText(p.license_no)) ? 'License copied' : p.license_no, { type: 'success' })}>🪪 {p.license_no}</button>}
+        {p.ai_verified_at ? <span className="badge mt-2 inline-flex bg-green-100 text-green-800">AI verified</span> : <div className="mt-2 space-y-2">
+          <span className="badge bg-amber-100 text-amber-800">Not publicly listed until verified</span>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-ghost !px-3 !py-1 text-xs" disabled={!!verifying} onClick={() => verify(p)}>{verifying === p.id ? 'Checking…' : 'Verify saved photo'}</button>
+            <label className="btn-ghost !px-3 !py-1 text-xs">Upload new verification photo(s)<input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { const selected = Array.from(e.target.files || []); if (selected.length > 3) setVerifyErrors((errors) => ({ ...errors, [p.id]: 'Choose no more than 3 photos.' })); else if (selected.length) verify(p, selected); e.target.value = ''; }} /></label>
+          </div>
+          {verifyErrors[p.id] && <p className="text-xs text-red-700">{verifyErrors[p.id]}</p>}
+        </div>}
         <div className="mt-1 flex gap-4 text-sm font-bold"><Link className="text-nova" to={`/report/lost?pet=${p.id}`}>Report lost</Link>
         <button className="text-red-600" onClick={async () => { if (confirm(`Delete ${p.name} and its QR tag?`)) { await supabase.from('pets').delete().eq('id', p.id); reload(); } }}>Delete</button></div></div></div>))}</div>}</>;
 }
@@ -191,14 +205,13 @@ function Settings() {
   const toast = useToast();
   const { standalone, isIOS, canInstall, install } = useInstall();
   const [radius, setRadius] = useState(profile?.alert_radius_km || 5);
-  const [broadcast, setBroadcast] = useState(profile?.broadcast_alerts ?? true);
   const [pos, setPos] = useState(profile?.lat ? [profile.lat, profile.lng] : null);
   const [alerts, setAlerts] = useState('off');
   const [msg, setMsg] = useState('');
   useEffect(() => { alertsState().then(setAlerts); }, []);
 
   async function save() {
-    const { error } = await supabase.from('profiles').update({ alert_radius_km: radius, broadcast_alerts: broadcast, lat: pos?.[0] ?? null, lng: pos?.[1] ?? null }).eq('id', user.id);
+    const { error } = await supabase.from('profiles').update({ alert_radius_km: radius, lat: pos?.[0] ?? null, lng: pos?.[1] ?? null }).eq('id', user.id);
     setMsg(error ? error.message : 'Alert settings saved.'); refreshProfile();
   }
   async function turnOn() {
@@ -225,8 +238,6 @@ function Settings() {
         <p className="text-sm text-cocoa-soft">Pick an approximate area, such as your neighbourhood centre. You will be notified about new lost and found reports inside the radius.</p>
         <Field label="Alert radius"><select className="input" value={radius} onChange={(e) => setRadius(Number(e.target.value))}>{[1, 5, 10, 25].map((r) => <option key={r} value={r}>{r} km</option>)}</select></Field>
         <MapPicker value={pos} onChange={setPos} height={240} />
-        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-1 h-5 w-5 accent-orange-500" checked={broadcast} onChange={(e) => setBroadcast(e.target.checked)} />
-          <span><b>Community alerts.</b> When AI finds no match for a new lost or found report, alert me too so I can help look. Applies to the whole city, not just my radius.</span></label>
         {msg && <p className="text-sm">{msg}</p>}<div className="flex gap-3"><button className="btn-primary" onClick={save}>Save</button><button className="btn-ghost" onClick={signOut}>Sign out</button></div>
       </div>
     </div></>;

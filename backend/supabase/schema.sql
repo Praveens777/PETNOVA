@@ -9,7 +9,6 @@ create table profiles (
   full_name text, phone text, city text default 'Bengaluru',
   lat float8, lng float8,
   alert_radius_km int not null default 5 check (alert_radius_km in (1,5,10,25)),
-  broadcast_alerts boolean not null default true,   -- receive "no match yet, please look out" alerts for every member
   role text not null default 'user' check (role in ('user','admin')),
   created_at timestamptz default now()
 );
@@ -48,9 +47,12 @@ create table pets (
   name text not null, species text not null, breed text, color text, age text, gender text,
   marks text, microchip text, photo_url text,
   embedding vector(512),
+  embedding_model text not null default 'clip-vit-base-patch32',
   license_no text unique,
+  ai_verified_at timestamptz,
   created_at timestamptz default now()
 );
+create index pets_verified_created_idx on pets (created_at desc) where ai_verified_at is not null;
 
 -- License format:  <species letter>-<BREED>-<6-char unique code>   e.g. D-LABRADOR-7K3M9Q
 -- Species letters: D dog, C cat, B bird, O cow (C is taken by cat), G goat, H horse, R rabbit, S sheep, P pig, X other.
@@ -94,6 +96,14 @@ create table qr_scans (
   scanned_at timestamptz default now()
 );
 
+create or replace function create_pet_qr() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into qr_codes (pet_id) values (new.id);
+  return new;
+end $$;
+revoke all on function create_pet_qr() from public;
+create trigger pets_create_qr after insert on pets for each row execute function create_pet_qr();
+
 -- ============ REPORTS ============
 create table lost_reports (
   id uuid primary key default gen_random_uuid(),
@@ -107,6 +117,7 @@ create table lost_reports (
   status text not null default 'approved' check (status in ('pending','approved','rejected','reunited')),
   is_demo boolean not null default false,
   embedding vector(512),
+  embedding_model text not null default 'clip-vit-base-patch32',
   created_at timestamptz default now()
 );
 create table found_reports (
@@ -120,6 +131,7 @@ create table found_reports (
   status text not null default 'approved' check (status in ('pending','approved','rejected','reunited')),
   is_demo boolean not null default false,
   embedding vector(512),
+  embedding_model text not null default 'clip-vit-base-patch32',
   created_at timestamptz default now()
 );
 -- Private contact details live apart from public report rows.
@@ -228,24 +240,8 @@ create or replace function send_notification(uid uuid, t text, title text, body 
 language sql security definer set search_path = public as
 $$ insert into notifications (user_id, type, title, body, link) values (uid, t, title, body, link) $$;
 
--- Alert every member who has not opted out and has not already been told about this link.
-create or replace function broadcast_alert(p_kind text, p_skip uuid, p_title text, p_body text, p_link text) returns int
-language plpgsql security definer set search_path = public as $$
-declare n int;
-begin
-  insert into notifications (user_id, type, title, body, link)
-  select p.id, 'broadcast_' || p_kind, p_title, p_body, p_link
-  from profiles p
-  join auth.users u on u.id = p.id and u.email_confirmed_at is not null   -- verified members only
-  where p.id <> p_skip and p.broadcast_alerts
-    and not exists (select 1 from notifications x where x.user_id = p.id and x.link = p_link);
-  get diagnostics n = row_count;
-  return n;
-end $$;
-
 -- Notification helpers must never be callable straight from the browser (spam protection).
 revoke execute on function send_notification(uuid, text, text, text, text) from public, anon, authenticated;
-revoke execute on function broadcast_alert(text, uuid, text, text, text) from public, anon, authenticated;
 
 -- Nearby alerts: notify users whose alert radius covers a new report.
 create or replace function notify_nearby() returns trigger language plpgsql security definer set search_path = public as $$
@@ -278,10 +274,11 @@ begin
 end $$;
 create trigger sighting_notify after insert on sightings for each row execute function notify_sighting();
 
--- ============ AI MATCHING (CLIP embeddings in pgvector) ============
+-- ============ AI MATCHING (versioned 512-d embeddings in pgvector) ============
 -- Thresholds live in ai_settings and should be calibrated on real photo pairs (Admin > AI matching).
 create or replace function match_found(q vector(512), qlat float8 default null, qlng float8 default null,
-                                       qspecies text default null, lim int default 12)
+                                       qspecies text default null, lim int default 12,
+                                       q_model text default 'clip-vit-base-patch32')
 returns table (id uuid, report_code text, species text, breed text, color text, photos text[], city text, locality text,
                found_at timestamptz, distance_km float8, similarity float8, score float8, category text)
 language sql stable security definer set search_path = public as $$
@@ -289,7 +286,8 @@ language sql stable security definer set search_path = public as $$
     select f.*, 1 - (f.embedding <=> q) as sim,
            case when qlat is null or f.lat is null then null else haversine_km(qlat, qlng, f.lat, f.lng) end as dist
     from found_reports f
-    where f.status = 'approved' and f.embedding is not null and (qspecies is null or f.species = qspecies)
+    where f.status = 'approved' and f.embedding is not null and f.embedding_model = q_model
+      and (qspecies is null or f.species = qspecies)
   )
   select c.id, c.report_code, c.species, c.breed, c.color, c.photos, c.city, c.locality, c.found_at,
          c.dist, c.sim,
@@ -300,15 +298,15 @@ language sql stable security definer set search_path = public as $$
   from c where auth.uid() is not null order by 12 desc limit lim
 $$;
 
--- A new LOST report: compare with every found report. No match -> alert all members.
+-- A new LOST report: compare with every found report. Only report owners in a match are notified.
 create or replace function process_lost_report(lid uuid) returns json
 language plpgsql security definer set search_path = public as $$
-declare l lost_reports; r record; n int := 0; b int := 0; cat text; sim float8; d float8; sc float8;
+declare l lost_reports; r record; n int := 0; cat text; sim float8; d float8; sc float8;
 begin
   select * into l from lost_reports where id = lid;
   if not found or l.owner_id <> auth.uid() or l.status <> 'approved' then return json_build_object('matches', 0, 'broadcast', 0); end if;
   if l.embedding is not null then
-    for r in select * from found_reports f where f.status = 'approved' and f.embedding is not null and f.species = l.species loop
+    for r in select * from found_reports f where f.status = 'approved' and f.embedding is not null and f.embedding_model = l.embedding_model and f.species = l.species loop
       sim := 1 - (r.embedding <=> l.embedding);
       cat := match_category(sim);
       continue when cat = 'Low Similarity';
@@ -324,23 +322,19 @@ begin
       end if;
     end loop;
   end if;
-  if n = 0 then
-    b := broadcast_alert('lost', l.owner_id, 'Missing ' || lower(l.species) || ' alert',
-      coalesce(l.pet_name, 'A ' || lower(l.species)) || ' was last seen in ' || coalesce(l.locality, l.city) || '. Please keep an eye out.', '/pets/lost/' || l.id);
-  end if;
-  return json_build_object('matches', n, 'broadcast', b);
+  return json_build_object('matches', n, 'broadcast', 0);
 end $$;
 
--- A new FOUND report: compare with lost reports AND registered pets. No match -> alert all members.
+-- A new FOUND report: compare with lost reports AND registered pets. Only matching owners are notified.
 create or replace function process_found_report(fid uuid) returns json
 language plpgsql security definer set search_path = public as $$
-declare f found_reports; r record; p record; n int := 0; b int := 0; cat text; sim float8; d float8; sc float8; lnk text;
+declare f found_reports; r record; p record; n int := 0; cat text; sim float8; d float8; sc float8; lnk text;
 begin
   select * into f from found_reports where id = fid;
   if not found or f.owner_id <> auth.uid() or f.status <> 'approved' then return json_build_object('matches', 0, 'broadcast', 0); end if;
   lnk := '/pets/found/' || fid;
   if f.embedding is not null then
-    for r in select * from lost_reports l where l.status = 'approved' and l.embedding is not null and l.species = f.species loop
+    for r in select * from lost_reports l where l.status = 'approved' and l.embedding is not null and l.embedding_model = f.embedding_model and l.species = f.species loop
       sim := 1 - (r.embedding <=> f.embedding);
       cat := match_category(sim);
       continue when cat = 'Low Similarity';
@@ -356,7 +350,7 @@ begin
       end if;
     end loop;
     -- Registered pets: warn owners whose pet looks like the animal that was just found, even before they file a lost report.
-    for p in select * from pets x where x.embedding is not null and x.species = f.species and x.owner_id <> f.owner_id loop
+    for p in select * from pets x where x.ai_verified_at is not null and x.embedding is not null and x.embedding_model = f.embedding_model and x.species = f.species and x.owner_id <> f.owner_id loop
       sim := 1 - (p.embedding <=> f.embedding);
       if match_category(sim) <> 'Low Similarity'
          and not exists (select 1 from notifications z where z.user_id = p.owner_id and z.link = lnk and z.type = 'ai_match') then
@@ -366,11 +360,7 @@ begin
       end if;
     end loop;
   end if;
-  if n = 0 then
-    b := broadcast_alert('found', f.owner_id, 'Found ' || lower(f.species) || ' alert',
-      'A ' || lower(coalesce(f.breed, f.species)) || ' was found in ' || coalesce(f.locality, f.city) || '. Is it yours or a neighbour''s?', lnk);
-  end if;
-  return json_build_object('matches', n, 'broadcast', b);
+  return json_build_object('matches', n, 'broadcast', 0);
 end $$;
 
 -- A newly registered pet: check whether it already looks like an animal that was found.
@@ -379,8 +369,8 @@ language plpgsql security definer set search_path = public as $$
 declare p pets; r record; n int := 0; sim float8; lnk text;
 begin
   select * into p from pets where id = pid;
-  if not found or p.owner_id <> auth.uid() or p.embedding is null then return 0; end if;
-  for r in select * from found_reports f where f.status = 'approved' and f.embedding is not null and f.species = p.species loop
+  if not found or p.owner_id <> auth.uid() or p.ai_verified_at is null or p.embedding is null then return 0; end if;
+  for r in select * from found_reports f where f.status = 'approved' and f.embedding is not null and f.embedding_model = p.embedding_model and f.species = p.species loop
     sim := 1 - (r.embedding <=> p.embedding);
     lnk := '/pets/found/' || r.id;
     if match_category(sim) <> 'Low Similarity'
@@ -407,18 +397,31 @@ begin
 end $$;
 
 -- ============ QR / LICENSE (public, privacy-safe) ============
-create or replace function qr_lookup(c text) returns table (name text, species text, breed text, color text, marks text, photo_url text, owner_first_name text, license_no text)
+create or replace function qr_lookup(c text) returns table (name text, species text, breed text, color text, marks text, photo_url text, license_no text)
 language plpgsql security definer set search_path = public as $$
 declare q qr_codes; p pets;
 begin
   select * into q from qr_codes where code = c and active;
   if not found then return; end if;
   select * into p from pets where id = q.pet_id;
+  if p.ai_verified_at is null then return; end if;
   insert into qr_scans (qr_id) values (q.id);
   perform send_notification(p.owner_id, 'qr_scan', p.name || '''s QR tag was scanned', 'Someone viewed the tag. They may submit a location shortly.', '/dashboard?tab=scans');
-  return query select p.name, p.species, p.breed, p.color, p.marks, p.photo_url,
-    (select coalesce(nullif(split_part(full_name, ' ', 1), ''), 'the owner') from profiles where id = p.owner_id), p.license_no;
+  return query select p.name, p.species, p.breed, p.color, p.marks, p.photo_url, p.license_no;
 end $$;
+
+create or replace function public_pet_directory(p_limit int default 50, p_offset int default 0)
+returns table (id uuid, name text, species text, breed text, color text, age text, gender text, photo_url text, license_no text, ai_verified boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.name, p.species, p.breed, p.color, p.age, p.gender, p.photo_url, p.license_no, true
+  from pets p
+  where p.ai_verified_at is not null
+  order by p.created_at desc, p.id
+  limit least(greatest(coalesce(p_limit, 50), 1), 100)
+  offset greatest(coalesce(p_offset, 0), 0)
+$$;
+revoke all on function public_pet_directory(int, int) from public;
+grant execute on function public_pet_directory(int, int) to anon, authenticated;
 
 create or replace function qr_report_found(c text, flat float8, flng float8, fnote text, fname text, fphone text) returns void
 language plpgsql security definer set search_path = public as $$
@@ -427,6 +430,7 @@ begin
   select * into q from qr_codes where code = c and active;
   if not found then raise exception 'Invalid QR code'; end if;
   select * into p from pets where id = q.pet_id;
+  if p.ai_verified_at is null then raise exception 'This pet tag is not publicly available yet.'; end if;
   insert into qr_scans (qr_id, lat, lng, note, finder_name) values (q.id, round(flat::numeric,3), round(flng::numeric,3), fnote, fname);
   perform send_notification(p.owner_id, 'qr_found', p.name || ' was found!',
     coalesce(fname, 'A finder') || ' says: ' || coalesce(fnote, '') || ' Contact: ' || coalesce(fphone, 'not provided'), '/dashboard?tab=scans');
@@ -434,8 +438,10 @@ end $$;
 
 -- Find a pet's public tag page from its license number (does not reveal the owner).
 create or replace function license_lookup(l text) returns text language sql stable security definer set search_path = public as $$
-  select q.code from qr_codes q join pets p on p.id = q.pet_id where p.license_no = upper(trim(l)) and q.active limit 1
+  select q.code from qr_codes q join pets p on p.id = q.pet_id where p.license_no = upper(trim(l)) and q.active and p.ai_verified_at is not null limit 1
 $$;
+revoke all on function license_lookup(text) from public;
+grant execute on function license_lookup(text) to anon, authenticated;
 
 -- ============ STATISTICS (real counts; demo rows excluded) ============
 create or replace function platform_stats() returns json language sql stable security definer set search_path = public as $$
@@ -544,6 +550,11 @@ create policy "photos owner delete" on storage.objects for delete to authenticat
 -- PostgREST table privileges are required in addition to the row-level security policies above.
 grant select on all tables in schema public to anon;
 grant select, insert, update, delete on all tables in schema public to authenticated;
+revoke insert, update on pets from public, anon, authenticated;
+revoke select on lost_reports, found_reports, sightings from public, anon;
+grant select (id, report_code, pet_id, pet_name, species, breed, age, gender, color, marks, collar, last_seen, city, locality, landmark, lat, lng, photos, status, is_demo, created_at) on lost_reports to anon;
+grant select (id, report_code, species, breed, age, gender, color, marks, collar, condition, has_pet, found_at, city, locality, landmark, lat, lng, photos, status, is_demo, created_at) on found_reports to anon;
+grant select (id, lost_report_id, photo, lat, lng, seen_at, created_at) on sightings to anon;
 
 -- Make yourself admin after signing up and confirming your e-mail:
 --   update profiles set role = 'admin' where id = '<your auth user id>';

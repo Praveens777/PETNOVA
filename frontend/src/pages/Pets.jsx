@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { LayoutGrid, List, Map as MapIcon, Crosshair, IdCard } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { PetCard, Empty, Spinner } from '../components/Common';
 import { PetMap } from '../components/Map';
 import { haversine, getPosition, SPECIES } from '../lib/util';
+
+const LOST_PUBLIC_COLUMNS = 'id,report_code,pet_id,pet_name,species,breed,age,gender,color,marks,collar,last_seen,city,locality,landmark,lat,lng,photos,status,is_demo,created_at';
+const FOUND_PUBLIC_COLUMNS = 'id,report_code,species,breed,age,gender,color,marks,collar,condition,has_pet,found_at,city,locality,landmark,lat,lng,photos,status,is_demo,created_at';
 
 export default function Pets() {
   const [sp, setSp] = useSearchParams();
@@ -27,8 +30,8 @@ export default function Pets() {
     (async () => {
       setLoading(true);
       const [l, fo] = await Promise.all([
-        supabase.from('lost_reports').select('*').in('status', ['approved', 'reunited']).order('created_at', { ascending: false }).limit(500),
-        supabase.from('found_reports').select('*').in('status', ['approved', 'reunited']).order('created_at', { ascending: false }).limit(500),
+        supabase.from('lost_reports').select(LOST_PUBLIC_COLUMNS).in('status', ['approved', 'reunited']).order('created_at', { ascending: false }).limit(500),
+        supabase.from('found_reports').select(FOUND_PUBLIC_COLUMNS).in('status', ['approved', 'reunited']).order('created_at', { ascending: false }).limit(500),
       ]);
       setRows([...(l.data || []).map((r) => ({ ...r, kind: 'lost', date: r.last_seen })), ...(fo.data || []).map((r) => ({ ...r, kind: 'found', date: r.found_at }))]);
       setLoading(false);
@@ -56,7 +59,10 @@ export default function Pets() {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-12">
-      <h1 className="text-4xl font-extrabold">Find a Pet</h1>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <h1 className="text-4xl font-extrabold">Find a Pet</h1>
+        <Link to="/registered-pets" className="btn-ghost">Browse registered pets</Link>
+      </div>
       <form onSubmit={lookupLicense} className="card mt-6 flex flex-wrap items-center gap-3">
         <IdCard className="h-6 w-6 text-nova" />
         <input className="input min-w-0 flex-1" placeholder="Found a tagged pet? Enter its license, e.g. D-LABRADOR-7K3M9Q" value={lic} onChange={(e) => setLic(e.target.value)} required />

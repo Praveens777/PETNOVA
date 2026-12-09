@@ -1,6 +1,6 @@
-# PetNova AI service (Python)
+# Optional legacy PetNova AI service (Python)
 
-Checks that uploaded photos really show a pet, detects the species, and returns a CLIP embedding used for matching.
+The active Cloudflare deployment uses Pages Functions and Workers AI in `frontend/functions/`. This optional Python service is retained for local experiments and alternative hosting; it is not required for Cloudflare registration or public listing.
 
 ## Run locally
 ```bash
@@ -19,13 +19,13 @@ Any container host works (Render, Railway, Fly.io, Google Cloud Run, a small VPS
 | Variable | Purpose |
 |---|---|
 | `ALLOWED_ORIGINS` | Comma-separated site URLs allowed by CORS (default `*`; set to your domain in production) |
-| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | If both are set, only signed-in users with a verified e-mail may call `/analyze` |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Required to validate signed-in users and confirmed e-mail addresses |
+| `SUPABASE_SERVICE_ROLE_KEY` | Required for verified registration and re-verification. Keep only in the AI host's server-side secret settings; never put it in frontend variables or Git |
 | `PET_THRESHOLD` | Pet probability needed to accept a photo (default `0.60`) |
 | `CLIP_MODEL` | Default `openai/clip-vit-base-patch32`. Any 512-d CLIP model (e.g. `openai/clip-vit-base-patch16`) works without schema changes |
 
 ## Without this service
-If `VITE_AI_URL` is empty, the web app runs the same CLIP model in the visitor's browser (about 90 MB, cached after the first use).
-That keeps everything working, but a server check is harder to bypass and faster on low-end phones.
+The Cloudflare Pages Functions handle pet registration and verification. This legacy service is only used for report-analysis requests when `VITE_AI_URL` is explicitly configured.
 
 ## Accuracy
-Not measured yet. Collect real lost/found photo pairs, then adjust the thresholds in Admin > AI matching and `PET_THRESHOLD`.
+CLIP species checks and image similarities are not a guarantee of identity. Collect and evaluate real pet photos, including different angles, before relying on matches; tune `PET_THRESHOLD` and the matching thresholds using those results.

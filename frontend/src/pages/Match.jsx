@@ -17,14 +17,14 @@ export default function Match() {
   async function run(e) {
     e.preventDefault(); setErr(''); setResults(null);
     try {
-      setBusy('Checking the photo with AI (first run downloads the model)…');
+      setBusy('Checking the photo with AI…');
       const small = await compressImage(file);
       const ai = await analyzePhotos([small]);
       const detected = assertPets(ai, species || null);
       setBusy('Comparing with found-pet photos…');
       let pos = [null, null];
       try { pos = await getPosition(); } catch { /* distance is optional */ }
-      const { data, error } = await supabase.rpc('match_found', { q: toVector(ai.embedding), qlat: pos[0], qlng: pos[1], qspecies: species || detected || null, lim: 12 });
+      const { data, error } = await supabase.rpc('match_found', { q: toVector(ai.embedding), qlat: pos[0], qlng: pos[1], qspecies: species || detected || null, lim: 12, q_model: ai.embedding_model || 'clip-vit-base-patch32' });
       if (error) throw error;
       setResults(data);
     } catch (x) { setErr(x.message); } finally { setBusy(''); }

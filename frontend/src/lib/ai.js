@@ -1,12 +1,18 @@
-// AI client. Preferred: the Python service (VITE_AI_URL). Fallback: the same CLIP model in the browser (transformers.js).
-// Both return { photos: [{ is_pet, pet_probability, detected_species }], embedding: number[512] | null }.
+// Cloudflare Pages verifies pet photos and creates embeddings; browser CLIP is only a fallback.
 import { supabase } from './supabase';
 
 const AI_URL = (import.meta.env.VITE_AI_URL || '').replace(/\/$/, '');
+const ANALYZE_URL = AI_URL ? `${AI_URL}/analyze` : '/api/ai/analyze';
 const MODEL = 'Xenova/clip-vit-base-patch32';
 
-export const aiMode = AI_URL ? 'server' : 'browser';
+export const aiMode = AI_URL ? 'server' : 'cloudflare';
 export const toVector = (arr) => `[${arr.join(',')}]`;
+
+function embeddingModelFor(result) {
+  if (result.embedding_model) return result.embedding_model;
+  const model = String(result.model || 'unknown').split('/').pop().toLowerCase();
+  return model.includes('clip-vit-base-patch') ? model : `legacy:${model}`;
+}
 
 const ANIMALS = {
   'a dog': 'Dog', 'a puppy': 'Dog', 'a cat': 'Cat', 'a kitten': 'Cat', 'a bird': 'Bird', 'a parrot': 'Bird', 'a pigeon': 'Bird',
@@ -22,7 +28,7 @@ async function analyzeServer(files) {
   const { data } = await supabase.auth.getSession();
   const fd = new FormData();
   files.forEach((f) => fd.append('files', f, f.name));
-  const res = await fetch(`${AI_URL}/analyze`, {
+  const res = await fetch(ANALYZE_URL, {
     method: 'POST', body: fd,
     headers: data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {},
   });
@@ -32,7 +38,9 @@ async function analyzeServer(files) {
     err.fatal = res.status === 401 || res.status === 403 || res.status === 400 || res.status === 413;
     throw err;
   }
-  return res.json();
+  const result = await res.json();
+  result.embedding_model = embeddingModelFor(result);
+  return result;
 }
 
 // ---------- browser ----------
@@ -71,12 +79,13 @@ async function analyzeBrowser(files) {
   }
   let embedding = null;
   if (embeddings.length) embedding = unit(embeddings[0].map((_, i) => embeddings.reduce((s, e) => s + e[i], 0) / embeddings.length));
-  return { model: MODEL, photos, embedding };
+  return { model: MODEL, embedding_model: 'clip-vit-base-patch32', photos, embedding };
 }
 
 /** Analyse 1-5 already-compressed photos. Never returns an unchecked result: failures throw. */
 export async function analyzePhotos(files) {
-  if (AI_URL) {
+  const { data } = await supabase.auth.getSession();
+  if (AI_URL || data.session) {
     try { return await analyzeServer(files); } catch (e) { if (e.fatal) throw e; /* network problem: fall back to the browser model */ }
   }
   try { return await analyzeBrowser(files); } catch (e) {
@@ -86,7 +95,40 @@ export async function analyzePhotos(files) {
   }
 }
 
-/** Throws a friendly error unless every photo shows a pet that fits the selected animal type. */
+async function petServiceRequest(path, body) {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  if (!data.session) throw new Error('Sign in with a verified account to register or verify a pet.');
+
+  let response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      body,
+      headers: { Authorization: `Bearer ${data.session.access_token}` },
+    });
+  } catch (error) {
+    throw new Error(`Secure AI verification is unavailable. Registration is blocked until it is restored. ${error.message}`);
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.detail || `Secure AI verification failed (${response.status}).`);
+  return result;
+}
+
+export async function registerPetWithAi(files, fields) {
+  const body = new FormData();
+  files.forEach((file) => body.append('files', file, file.name));
+  Object.entries(fields).forEach(([key, value]) => body.append(key, value || ''));
+  return petServiceRequest('/api/pets/register', body);
+}
+
+export async function verifyRegisteredPetWithAi(id, files = []) {
+  const body = new FormData();
+  files.forEach((file) => body.append('files', file, file.name));
+  return petServiceRequest(`/api/pets/${encodeURIComponent(id)}/verify`, body);
+}
+
+/** Throws unless every photo shows a pet and the predominant detected animal fits the selected type. */
 export function assertPets(result, selectedSpecies) {
   const bad = result.photos.findIndex((p) => !p.is_pet);
   if (bad !== -1) throw new Error(`Photo ${bad + 1} does not appear to show a pet. Please upload clear photos of the animal.`);

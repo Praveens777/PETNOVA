@@ -31,7 +31,7 @@ export default function ReportPet() {
 
   useEffect(() => {
     if (!lost) return;
-    supabase.from('pets').select('id,name,species,breed,color,age,gender,marks,microchip,photo_url,embedding').eq('owner_id', user.id).order('created_at')
+    supabase.from('pets').select('id,name,species,breed,color,age,gender,marks,microchip,photo_url,embedding,embedding_model').eq('owner_id', user.id).order('created_at')
       .then(({ data }) => {
         setPets(data || []);
         const want = (data || []).find((p) => p.id === sp.get('pet'));   // arrives from "Report lost" on My Pets
@@ -55,23 +55,23 @@ export default function ReportPet() {
     if (!files.length && !reuse) return setErr('Please add at least one clear photo of the animal. It is needed for AI matching.');
     if (!pos) return setErr('Please choose a location on the map.');
     try {
-      let photos; let embedding;
+      let photos; let embedding; let embeddingModel;
       if (reuse) {
-        photos = [registered.photo_url]; embedding = registered.embedding;
+        photos = [registered.photo_url]; embedding = registered.embedding; embeddingModel = registered.embedding_model || 'clip-vit-base-patch32';
       } else {
-        setBusy('Checking that the photo shows a pet (first run downloads the AI model)…');
+        setBusy('Checking the photo and preparing its match data…');
         const prepared = await Promise.all(files.map((x) => compressImage(x)));
         const ai = await analyzePhotos(prepared);
         assertPets(ai, f.species);
         setBusy('Uploading photos…');
         photos = await uploadPhotos(prepared, user.id, kind);
-        embedding = toVector(ai.embedding);
+        embedding = toVector(ai.embedding); embeddingModel = ai.embedding_model || 'clip-vit-base-patch32';
       }
       setBusy('Saving report…');
       const base = {
         owner_id: user.id, species: f.species, breed: f.breed || null, age: f.age || null, gender: f.gender || null, color: f.color || null,
         marks: f.marks || null, collar: f.collar || null, city: f.city, locality: f.locality || null, landmark: f.landmark || null,
-        lat: pos[0], lng: pos[1], photos, description: f.description || null, embedding,
+        lat: pos[0], lng: pos[1], photos, description: f.description || null, embedding, embedding_model: embeddingModel,
       };
       const row = lost
         ? { ...base, pet_id: f.pet_id || null, pet_name: f.pet_name || null, microchip: f.microchip || null, last_seen: new Date(f.when).toISOString() }
@@ -89,7 +89,7 @@ export default function ReportPet() {
     <form onSubmit={submit} className="mx-auto max-w-3xl space-y-6 px-4 py-12">
       <div>
         <h1 className="text-4xl font-extrabold">{lost ? 'Report a Lost Pet' : 'Report a Found Pet'}</h1>
-        <p className="mt-2 text-cocoa-soft">{lost ? 'AI compares your report with found pets. If nothing matches, every PetNova member is alerted.' : 'Thank you for helping. AI checks lost reports and registered pets, and alerts everyone if nothing matches.'}</p>
+        <p className="mt-2 text-cocoa-soft">{lost ? 'AI compares your report with found pets. Only owners involved in a possible match receive an AI match notification.' : 'Thank you for helping. AI checks lost reports and verified registered pets with a compatible photo model; only owners involved in a possible match receive an AI match notification.'}</p>
       </div>
 
       <div className="card space-y-4">

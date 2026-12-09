@@ -20,8 +20,8 @@ export default function Home() {
 
   useEffect(() => {
     supabase.rpc('platform_stats').then(({ data }) => setStats(data));
-    supabase.from('lost_reports').select('*').eq('status', 'approved').order('created_at', { ascending: false }).limit(3).then(({ data }) => setLost(data || []));
-    supabase.from('found_reports').select('*').eq('status', 'approved').order('created_at', { ascending: false }).limit(3).then(({ data }) => setFound(data || []));
+    supabase.from('lost_reports').select('id,report_code,pet_name,species,breed,color,last_seen,city,locality,photos,status,is_demo,created_at').eq('status', 'approved').order('created_at', { ascending: false }).limit(3).then(({ data }) => setLost(data || []));
+    supabase.from('found_reports').select('id,report_code,species,breed,color,found_at,city,locality,photos,status,is_demo,created_at').eq('status', 'approved').order('created_at', { ascending: false }).limit(3).then(({ data }) => setFound(data || []));
     supabase.from('reunion_stories').select('*').eq('status', 'approved').order('reunited_on', { ascending: false }).limit(3).then(({ data }) => setStories(data || []));
   }, []);
 
@@ -72,7 +72,7 @@ export default function Home() {
       <Section title="Smart tools that bring pets home" subtitle="Beyond listings: matching, tags, alerts and a rescue network, all in one place.">
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
           {[
-            [Sparkles, 'AI Pet Matching', 'Upload a photo and compare it with found-pet photos using CLIP image embeddings.', '/match'],
+            [Sparkles, 'AI Pet Matching', 'Upload a photo and compare it with found-pet photos using image embeddings.', '/match'],
             [QrCode, 'QR Pet Identification', 'A scannable collar tag that links finders to your pet’s profile, with owner details kept private.', '/dashboard?tab=qr'],
             [BellRing, 'Nearby Pet Alerts', 'Choose a 1, 5, 10 or 25 km radius and get notified about new reports.', '/dashboard?tab=settings'],
             [HeartHandshake, 'Animal Rescue Network', 'NGOs, shelters and vets near you, with admin-verified status.', '/rescue'],

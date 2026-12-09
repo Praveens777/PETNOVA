@@ -21,7 +21,7 @@ export default function QrPublic() {
   async function submit(e) {
     e.preventDefault();
     const { error } = await supabase.rpc('qr_report_found', { c: code, flat: pos?.[0] ?? null, flng: pos?.[1] ?? null, fnote: f.note, fname: f.name, fphone: f.phone });
-    setStatus(error ? error.message : `Thank you! ${pet.owner_first_name} has been notified with your message and number.`);
+    setStatus(error ? error.message : 'Thank you! The pet’s owner has been notified with your message and number.');
   }
 
   return (
@@ -34,7 +34,7 @@ export default function QrPublic() {
           <h1 className="text-4xl font-extrabold">Hi, I&apos;m {pet.name}</h1>
           <p className="text-cocoa-soft">{[pet.species, pet.breed, pet.color].filter(Boolean).join(' · ')}</p>
           {pet.marks && <p className="text-sm">Marks: {pet.marks}</p>}
-          <p className="pt-2 text-sm">If I look lost, please help me get home to {pet.owner_first_name}. 🐾</p>
+          <p className="pt-2 text-sm">If I look lost, please help me get home. 🐾</p>
         </div>
       </div>
       <form onSubmit={submit} className="card space-y-4">
