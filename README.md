@@ -47,7 +47,7 @@ For an existing project, do not rerun `schema.sql`; deploy the updated Cloudflar
 1. Connect the GitHub repository to Cloudflare Pages and set the root directory to `frontend`, the build command to `npm run build`, and the build output directory to `dist`.
 2. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` using your own project's public values from Supabase *Project Settings > API*. Never use a `service_role` key or any other secret in frontend build variables. Remove any old `VITE_AI_URL` build variable so analysis uses the free Pages Function by default.
 3. In the Pages project, select each environment under *Settings > Bindings > Add > Workers AI* and name the binding `AI`. Add server-side `SUPABASE_URL` and `SUPABASE_ANON_KEY` as text variables, and `SUPABASE_SECRET_KEY` as a secret under *Settings > Variables and Secrets*. Use the Supabase secret API key (`sb_secret_...`) for `SUPABASE_SECRET_KEY`. Configure production and preview environments if both are used, then redeploy. The first call to the vision model may require accepting Meta's license; see the [Cloudflare model page](https://developers.cloudflare.com/workers-ai/models/llama-3.2-11b-vision-instruct/).
-4. In Supabase *Authentication > URL Configuration*, set the Site URL to your deployed address and add that address (for example, `https://your-project.pages.dev/**`) to the allowed redirect URLs. Keep local redirect URLs for local testing.
+4. The current public deployment is <https://petnova-civic-ai-p.pages.dev>. In Supabase *Authentication > URL Configuration*, set the Site URL to your deployed address and add `https://petnova-civic-ai-p.pages.dev/**` to the allowed redirect URLs. Keep local redirect URLs for local testing.
 5. Cloudflare Pages automatically builds and deploys commits pushed to the connected production branch. Add the deployed HTTPS address as a URL-prefix property in Google Search Console and request indexing if desired; Google decides when and whether to show it. A custom domain must be owned and pointed at Cloudflare before it can be used.
 
 After a new account confirms its email, PetNova offers to register a pet and upload photos, with an option to explore without registering one.
@@ -55,7 +55,7 @@ After a new account confirms its email, PetNova offers to register a pet and upl
 The public Registered Pets directory shows only pets whose photos passed the server-side pet/species check. Existing pets must be re-verified by their owner before they appear. This check is not identity or ownership verification.
 
 ## Rules the platform enforces
-* **Verified accounts.** Sign-up sends a confirmation e-mail. Until it is confirmed the user cannot sign in, and the database itself rejects every write from an unverified account (`is_verified()` in each policy).
+* **Verified accounts.** Sign-up sends a confirmation e-mail. Until it is confirmed the user cannot sign in, and the database itself rejects every write from an unverified account (`is_verified()` in each policy). Use *Forgot password?* on the sign-in page to request a reset link; open it in the same browser to choose a new password.
 * **Any number of pets per account.** There is no limit.
 * **Verified pet registration.** Every registration photo is checked by Cloudflare's vision model against the selected species. If any photo fails the check or Cloudflare AI is unavailable or out of free quota, registration is blocked and no license is issued.
 * **License number for every pet,** issued automatically and never changed:

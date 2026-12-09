@@ -8,6 +8,7 @@ import { ToastProvider } from './components/Toast';
 import { Layout, Protected } from './components/Layout';
 import Home from './pages/Home';
 import Login from './pages/Login';
+import ResetPassword from './pages/ResetPassword';
 import Verify from './pages/Verify';
 import ReportHub from './pages/ReportHub';
 import ReportPet from './pages/ReportPet';
@@ -37,6 +38,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
               <Route element={<Layout />}>
                 <Route path="/" element={<Home />} />
                 <Route path="/login" element={<Login />} />
+                <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/welcome" element={<Protected><Welcome /></Protected>} />
                 <Route path="/verify" element={<Verify />} />
                 <Route path="/report" element={<ReportHub />} />
