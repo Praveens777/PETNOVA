@@ -73,11 +73,21 @@ def _text_features() -> torch.Tensor:
     rows = []
     for label in LABELS:
         tok = processor(text=[t.format(label) for t in TEMPLATES], return_tensors="pt", padding=True).to(device)
-        f = model.get_text_features(**tok)
+        f = _feature_tensor(model.get_text_features(**tok))
         f = f / f.norm(dim=-1, keepdim=True)
         f = f.mean(dim=0)
         rows.append(f / f.norm())
     return torch.stack(rows)
+
+
+def _feature_tensor(output) -> torch.Tensor:
+    if isinstance(output, torch.Tensor):
+        return output
+    if hasattr(output, "pooler_output") and isinstance(output.pooler_output, torch.Tensor):
+        return output.pooler_output
+    if isinstance(output, tuple) and output and isinstance(output[0], torch.Tensor):
+        return output[0]
+    raise TypeError("CLIP returned an unsupported feature output.")
 
 
 TEXT = _text_features()
@@ -208,7 +218,7 @@ async def _remove_pet_photos(paths: list[str]) -> None:
 def _analyze_image(img: Image.Image) -> tuple[dict, torch.Tensor]:
     flipped = ImageOps.mirror(img)
     inputs = processor(images=[img, flipped], return_tensors="pt").to(device)
-    feats = model.get_image_features(**inputs)
+    feats = _feature_tensor(model.get_image_features(**inputs))
     feats = feats / feats.norm(dim=-1, keepdim=True)
     emb = feats.mean(dim=0)
     emb = emb / emb.norm()
