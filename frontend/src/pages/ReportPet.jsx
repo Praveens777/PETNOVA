@@ -6,7 +6,7 @@ import { useAuth } from '../lib/auth';
 import { Field, PhotoInput } from '../components/Common';
 import { MapPicker } from '../components/Map';
 import { SPECIES, uploadPhotos, getPosition, compressImage } from '../lib/util';
-import { analyzePhotos, assertPets, toVector } from '../lib/ai';
+import { tryGetPhotoEmbedding, toVector } from '../lib/ai';
 
 const nowLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
@@ -51,21 +51,25 @@ export default function ReportPet() {
 
   async function submit(e) {
     e.preventDefault(); setErr('');
-    const reuse = lost && registered?.photo_url && registered.embedding && files.length === 0;   // registered pets were already verified
-    if (!files.length && !reuse) return setErr('Please add at least one clear photo of the animal. It is needed for AI matching.');
+    const reuse = lost && registered?.photo_url && files.length === 0;
+    if (!files.length && !reuse) return setErr('Please add at least one clear photo of the animal.');
     if (!pos) return setErr('Please choose a location on the map.');
     try {
-      let photos; let embedding; let embeddingModel;
+      let photos; let embedding = null; let embeddingModel = 'clip-vit-base-patch32';
       if (reuse) {
-        photos = [registered.photo_url]; embedding = registered.embedding; embeddingModel = registered.embedding_model || 'clip-vit-base-patch32';
+        photos = [registered.photo_url];
+        embedding = registered.embedding || null;
+        embeddingModel = registered.embedding_model || 'clip-vit-base-patch32';
       } else {
-        setBusy('Checking the photo and preparing its match data…');
-        const prepared = await Promise.all(files.map((x) => compressImage(x)));
-        const ai = await analyzePhotos(prepared);
-        assertPets(ai, f.species);
         setBusy('Uploading photos…');
+        const prepared = await Promise.all(files.map((x) => compressImage(x)));
         photos = await uploadPhotos(prepared, user.id, kind);
-        embedding = toVector(ai.embedding); embeddingModel = ai.embedding_model || 'clip-vit-base-patch32';
+        setBusy('Preparing photo match data…');
+        const ai = await tryGetPhotoEmbedding(prepared);
+        if (ai?.embedding) {
+          embedding = toVector(ai.embedding);
+          embeddingModel = ai.embedding_model || 'clip-vit-base-patch32';
+        }
       }
       setBusy('Saving report…');
       const base = {
@@ -89,13 +93,13 @@ export default function ReportPet() {
     <form onSubmit={submit} className="mx-auto max-w-3xl space-y-6 px-4 py-12">
       <div>
         <h1 className="text-4xl font-extrabold">{lost ? 'Report a Lost Pet' : 'Report a Found Pet'}</h1>
-        <p className="mt-2 text-cocoa-soft">{lost ? 'AI compares your report with found pets. Only owners involved in a possible match receive an AI match notification.' : 'Thank you for helping. AI checks lost reports and verified registered pets with a compatible photo model; only owners involved in a possible match receive an AI match notification.'}</p>
+        <p className="mt-2 text-cocoa-soft">{lost ? 'AI compares your report with found pets. Only owners involved in a possible match receive an AI match notification.' : 'Thank you for helping. AI checks lost reports and registered pets for potential matches; only owners involved in a possible match receive an AI match notification.'}</p>
       </div>
 
       <div className="card space-y-4">
         <h2 className="text-xl font-extrabold">About the pet</h2>
         {lost && pets.length > 0 && (
-          <Field label="Use one of my registered pets (optional)" hint="Its verified photo is reused, so you can skip uploading."><select className="input" onChange={pickPet} value={f.pet_id}><option value="">Enter manually</option>{pets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+          <Field label="Use one of my registered pets (optional)" hint="Its saved photo is reused, so you can skip uploading."><select className="input" onChange={pickPet} value={f.pet_id}><option value="">Enter manually</option>{pets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
         )}
         <div className="grid gap-4 md:grid-cols-2">
           {lost && <Field label="Pet name"><input className="input" value={f.pet_name} onChange={set('pet_name')} /></Field>}
@@ -113,7 +117,7 @@ export default function ReportPet() {
           </>}
         </div>
         <PhotoInput files={files} setFiles={setFiles} required={!registered?.photo_url} />
-        <p className="text-xs text-cocoa-soft">Photos are checked by AI to confirm they show a pet. Several angles (face, side, full body) improve matching.</p>
+        <p className="text-xs text-cocoa-soft">Several angles (face, side, full body) improve matching if the pet is reported found.</p>
       </div>
 
       <div className="card space-y-4">

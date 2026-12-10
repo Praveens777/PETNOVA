@@ -38,6 +38,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
               <Route element={<Layout />}>
                 <Route path="/" element={<Home />} />
                 <Route path="/login" element={<Login />} />
+                <Route path="/register" element={<Login initialMode="signup" />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/welcome" element={<Protected><Welcome /></Protected>} />
                 <Route path="/verify" element={<Verify />} />

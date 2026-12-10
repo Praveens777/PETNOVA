@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Sparkles, Info } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { analyzePhotos, assertPets, toVector } from '../lib/ai';
+import { getPhotoEmbedding, toVector } from '../lib/ai';
 import { SPECIES, compressImage, getPosition, placeholderImg, fmtDay } from '../lib/util';
 
 const TONE = { 'High Potential Match': 'bg-green-100 text-green-700', 'Possible Match': 'bg-amber-100 text-amber-700', 'Low Similarity': 'bg-gray-100 text-gray-600' };
@@ -17,14 +17,13 @@ export default function Match() {
   async function run(e) {
     e.preventDefault(); setErr(''); setResults(null);
     try {
-      setBusy('Checking the photo with AI…');
+      setBusy('Preparing photo for visual matching…');
       const small = await compressImage(file);
-      const ai = await analyzePhotos([small]);
-      const detected = assertPets(ai, species || null);
+      const ai = await getPhotoEmbedding([small]);
       setBusy('Comparing with found-pet photos…');
       let pos = [null, null];
       try { pos = await getPosition(); } catch { /* distance is optional */ }
-      const { data, error } = await supabase.rpc('match_found', { q: toVector(ai.embedding), qlat: pos[0], qlng: pos[1], qspecies: species || detected || null, lim: 12, q_model: ai.embedding_model || 'clip-vit-base-patch32' });
+      const { data, error } = await supabase.rpc('match_found', { q: toVector(ai.embedding), qlat: pos[0], qlng: pos[1], qspecies: species || null, lim: 12, q_model: ai.embedding_model || 'clip-vit-base-patch32' });
       if (error) throw error;
       setResults(data);
     } catch (x) { setErr(x.message); } finally { setBusy(''); }
@@ -33,7 +32,7 @@ export default function Match() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-12">
       <h1 className="flex items-center gap-3 text-4xl font-extrabold"><Sparkles className="text-nova" />AI Pet Matching</h1>
-      <p className="mt-2 max-w-2xl text-cocoa-soft">Upload a clear photo of a missing pet. AI first confirms the photo really shows a pet, then ranks found-pet photos by visual similarity, adjusted for distance and how recently the pet was found.</p>
+      <p className="mt-2 max-w-2xl text-cocoa-soft">Upload a clear photo of a missing pet to rank found-pet photos by visual similarity, adjusted for distance and how recently the pet was found.</p>
       <div className="mt-4 flex gap-3 rounded-3xl bg-sand p-4 text-sm"><Info className="h-5 w-5 shrink-0 text-nova" /><p><b>Suggestions only.</b> A high score means the photos look alike, not that the animal is yours. Always verify with identifying marks, microchip or a video call before meeting.</p></div>
 
       <form onSubmit={run} className="card mt-6 grid items-end gap-4 md:grid-cols-3">

@@ -1,12 +1,9 @@
 -- PetNova security hardening.
 -- Run in Supabase -> SQL Editor after schema.sql. It is safe to rerun; existing embeddings are tagged as legacy CLIP.
--- Existing deployments: configure the self-hosted PetNova AI service before enabling verified pet registration.
--- Registration requires both the Pages Functions and this migration; it revokes direct browser pet writes.
 
 -- ============ 1. QR TAGS: stop notification spam, phishing text and scripted abuse ============
 -- Finders are not logged in, so these two functions must stay callable by anyone. We limit what they can do instead.
 
-alter table pets add column if not exists ai_verified_at timestamptz;
 alter table pets add column if not exists embedding_model text not null default 'clip-vit-base-patch32';
 alter table lost_reports add column if not exists embedding_model text not null default 'clip-vit-base-patch32';
 alter table found_reports add column if not exists embedding_model text not null default 'clip-vit-base-patch32';
@@ -24,7 +21,7 @@ drop trigger if exists pets_account_limit on pets;
 create trigger pets_account_limit before insert on pets for each row execute function enforce_pet_account_limit();
 alter table qr_scans add column if not exists is_report boolean not null default false;
 create index if not exists qr_scans_qr_time_idx on qr_scans (qr_id, scanned_at desc);
-create index if not exists pets_verified_created_idx on pets (created_at desc) where ai_verified_at is not null;
+drop index if exists pets_verified_created_idx;
 
 -- A pet receives its public QR tag inside the same transaction as registration.
 create or replace function create_pet_qr() returns trigger language plpgsql security definer set search_path = public as $$
@@ -46,7 +43,7 @@ begin
   select * into q from qr_codes where code = c and active for update;
   if not found then return; end if;
   select * into p from pets where id = q.pet_id;
-  if p.ai_verified_at is null then return; end if;
+  if not found then return; end if;
   if not exists (select 1 from qr_scans where qr_id = q.id and scanned_at > now() - interval '15 minutes') then
     insert into qr_scans (qr_id) values (q.id);
     perform send_notification(p.owner_id, 'qr_scan', p.name || '''s QR tag was scanned', 'Someone viewed the tag. They may submit a location shortly.', '/dashboard?tab=scans');
@@ -64,7 +61,7 @@ begin
   select * into q from qr_codes where code = c and active for update;
   if not found then raise exception 'Invalid QR code'; end if;
   select * into p from pets where id = q.pet_id;
-  if p.ai_verified_at is null then raise exception 'This pet tag is not publicly available yet.'; end if;
+  if not found then raise exception 'Pet not found.'; end if;
 
   v_note  := left(btrim(coalesce(fnote, '')), 300);
   v_name  := left(btrim(coalesce(fname, '')), 60);
@@ -90,10 +87,11 @@ begin
 end $$;
 
 -- Public directory returns pet details only. Owner IDs, contact data, microchips and embeddings stay private.
-create or replace function public_pet_directory(p_limit int default 50, p_offset int default 0)
-returns table (id uuid, name text, species text, breed text, color text, age text, gender text, photo_url text, license_no text, ai_verified boolean)
+drop function if exists public_pet_directory(int, int);
+create function public_pet_directory(p_limit int default 50, p_offset int default 0)
+returns table (id uuid, name text, species text, breed text, color text, age text, gender text, photo_url text, license_no text)
 language sql stable security definer set search_path = public as $$
-  select p.id, p.name, p.species, p.breed, p.color, p.age, p.gender, p.photo_url, p.license_no, p.ai_verified_at is not null
+  select p.id, p.name, p.species, p.breed, p.color, p.age, p.gender, p.photo_url, p.license_no
   from pets p
   order by p.created_at desc, p.id
   limit least(greatest(coalesce(p_limit, 50), 1), 100)
@@ -104,7 +102,7 @@ grant execute on function public_pet_directory(int, int) to anon, authenticated;
 
 create or replace function license_lookup(l text) returns text language sql stable security definer set search_path = public as $$
   select q.code from qr_codes q join pets p on p.id = q.pet_id
-  where p.license_no = upper(trim(l)) and q.active and p.ai_verified_at is not null
+  where p.license_no = upper(trim(l)) and q.active
   limit 1
 $$;
 revoke all on function license_lookup(text) from public;
@@ -183,7 +181,7 @@ begin
           'A lost report is ' || round((sim * 100)::numeric) || '% similar. Please check it.', '/pets/lost/' || r.id);
       end if;
     end loop;
-    for p in select * from pets x where x.ai_verified_at is not null and x.embedding is not null and x.embedding_model = f.embedding_model and x.species = f.species and x.owner_id <> f.owner_id loop
+    for p in select * from pets x where x.embedding is not null and x.embedding_model = f.embedding_model and x.species = f.species and x.owner_id <> f.owner_id loop
       sim := 1 - (p.embedding <=> f.embedding);
       if match_category(sim) <> 'Low Similarity'
          and not exists (select 1 from notifications z where z.user_id = p.owner_id and z.link = lnk and z.type = 'ai_match') then
@@ -201,7 +199,7 @@ language plpgsql security definer set search_path = public as $$
 declare p pets; r record; n int := 0; sim float8; lnk text;
 begin
   select * into p from pets where id = pid;
-  if not found or p.owner_id <> auth.uid() or p.ai_verified_at is null or p.embedding is null then return 0; end if;
+  if not found or p.owner_id <> auth.uid() or p.embedding is null then return 0; end if;
   for r in select * from found_reports f where f.status = 'approved' and f.embedding is not null and f.embedding_model = p.embedding_model and f.species = p.species loop
     sim := 1 - (r.embedding <=> p.embedding);
     lnk := '/pets/found/' || r.id;
@@ -253,7 +251,7 @@ create trigger rate_limit_stories before insert on reunion_stories for each row 
 -- Public pages continue to use lost_reports, found_reports, sightings, rescue_orgs, reunion_stories and ai_settings.
 revoke select on profiles, pets, qr_codes, qr_scans, report_private, ai_matches, notifications, messages,
                  saved_pets, push_subscriptions, emergency_reports from anon;
-revoke insert, update on pets from public, anon, authenticated;
+grant select, insert, update, delete on pets to authenticated;
 revoke select on lost_reports, found_reports, sightings from public, anon;
 grant select (id, report_code, pet_id, pet_name, species, breed, age, gender, color, marks, collar, last_seen, city, locality, landmark, lat, lng, photos, status, is_demo, created_at) on lost_reports to anon;
 grant select (id, report_code, species, breed, age, gender, color, marks, collar, condition, has_pet, found_at, city, locality, landmark, lat, lng, photos, status, is_demo, created_at) on found_reports to anon;

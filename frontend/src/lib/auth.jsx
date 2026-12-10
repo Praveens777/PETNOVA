@@ -14,7 +14,7 @@ export function AuthProvider({ children }) {
 
   const loadProfile = useCallback(async (uid) => {
     if (!uid) return setProfile(null);
-    const { data } = await supabase.from('profiles').select('*').eq('id', uid).single();
+    const { data } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle();
     setProfile(data);
   }, []);
 

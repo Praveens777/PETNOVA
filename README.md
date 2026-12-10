@@ -13,7 +13,7 @@ Frontend and backend are separate, so you can fix either one on its own.
 | `backend/supabase/hardening.sql` | Security add-on: QR-tag spam limits, rate limits, tighter public permissions. Run after `schema.sql` |
 | `backend/supabase/seed.sql` | Optional demo rows (badged "Demo", excluded from statistics) |
 | `backend/supabase/functions/send-push` | Edge Function that delivers push alerts to phones |
-| `backend/ai-service/` | Self-hosted Python/FastAPI service that runs image checks and embeddings with a local CLIP model, then saves verified pets to Supabase |
+| `backend/ai-service/` | Optional Python/FastAPI service that generates 512-d CLIP image embeddings for lost/found matching |
 
 ## Setup
 ### Run your own copy
@@ -36,7 +36,7 @@ grant select, insert, update, delete on all tables in schema public to authentic
 
 Keep email confirmation enabled and the schema's row-level security policies in place. Add each deployed site's allowed redirect URL under Supabase *Authentication > URL Configuration*.
 
-For an existing project, do not rerun `schema.sql`; run the current `backend/supabase/hardening.sql` in the SQL Editor and configure the self-hosted AI service. The script labels existing embeddings as legacy CLIP, adds model-version fields, and revokes direct browser pet writes. It also limits the public pet directory to dogs, cats, and cows. It does not change existing pet/report details or Supabase Auth. Do not enable Supabase CAPTCHA until the frontend sends CAPTCHA tokens.
+For an existing project, do not rerun `schema.sql`; run the current `backend/supabase/hardening.sql` in the SQL Editor. The script adds rate limits, QR spam protection, model-version fields, and direct pet registration permissions without changing existing pet/report details or Supabase Auth. Do not enable Supabase CAPTCHA until the frontend sends CAPTCHA tokens.
 
 ### GitHub and configuration safety
 * Upload the source folders, SQL schema, public assets, lockfile, README, `.gitignore`, and `frontend/.env.example`.
@@ -52,12 +52,12 @@ For an existing project, do not rerun `schema.sql`; run the current `backend/sup
 
 After a new account confirms its email, PetNova offers to register a pet and upload photos, with an option to explore without registering one.
 
-The public Registered Pets directory shows AI photo-checked and unverified pets in separate columns. On registration, AI identifies the animal type from the photo (dog, cat, bird, cow, goat, horse, rabbit, sheep, pig, or other supported domestic pets) and shows a green AI check beside that type. Unverified listings are owner-submitted and have not passed the pet/species check. Owner email/contact details, microchips, and precise location are not shown.
+The public Registered Pets directory shows all registered pets with their name, species, optional breed, colour, age, gender, photo, and license number. Owner email/contact details, microchips, and precise location are not shown.
 
 ## Rules the platform enforces
 * **Verified accounts.** Sign-up sends a confirmation e-mail. Until it is confirmed the user cannot sign in, and the database itself rejects every write from an unverified account (`is_verified()` in each policy). Use *Forgot password?* on the sign-in page to request a reset link; open it in the same browser to choose a new password.
-* **Up to five pets per account.** The app shows how many you have registered and enforces the limit in both the self-hosted service and database.
-* **Easy AI-identified pet registration.** Users provide a name, colour, gender, distinctive marks, and photo; species is identified from the photo. Breed is optional and used only for dogs. A locally run pretrained YOLOS detector identifies common pet animals; CLIP provides a broader fallback and photo-matching embeddings. If a photo is not recognized as a supported pet or the AI service is unavailable, registration is blocked and no license is issued.
+* **Up to five pets per account.** The app shows how many you have registered and enforces the limit in both the UI and database.
+* **Fast pet registration.** Users provide a pet name and animal type (with optional breed, colour, age, gender, marks, microchip, and photo) to immediately receive a license number and printable QR collar tag without AI photo blocking.
 * **License number for every pet,** issued automatically and never changed:
 
   `<species letter>-<BREED>-<6-character unique code>`, e.g. `D-LABRADOR-7K3M9Q`, `C-PERSIAN-4HX2NB`
@@ -73,7 +73,7 @@ The public Registered Pets directory shows AI photo-checked and unverified pets 
 3. AI matching does not broadcast no-match reports to the community. Existing location-based nearby alerts remain controlled by each member's alert radius.
 4. Alerts appear in the app instantly (live badge and toast), as phone notifications while the site is open, and, once push is configured, even when it is closed.
 
-AI results are **suggestions, not confirmed identities or ownership**. The green check only means AI recognized a supported pet type in the photo. The self-hosted service uses pretrained YOLOS for common animal detection and CLIP for broader species fallback and 512-dimensional image embeddings; report analysis can also run with browser CLIP. Both models run on the AI service machine after weights are downloaded. Embeddings from different model versions are never compared. Thresholds are stored in the `ai_settings` table and editable by admins (*Admin > AI matching*). The defaults (0.88 high, 0.78 possible) are starting points, not measured values: calibrate them with real lost/found photo pairs before relying on them.
+AI results are **suggestions, not confirmed identities or ownership**. Matching uses 512-dimensional CLIP image embeddings from the self-hosted service or browser CLIP fallback. Embeddings from different model versions are never compared. Thresholds are stored in the `ai_settings` table and editable by admins (*Admin > AI matching*). The defaults (0.88 high, 0.78 possible) are starting points, not measured values: calibrate them with real lost/found photo pairs before relying on them.
 
 ## Mobile
 * Fully responsive with a bottom navigation bar, a large "+" report button, and phone-friendly forms (photos are shrunk before upload).
@@ -92,7 +92,7 @@ AI results are **suggestions, not confirmed identities or ownership**. The green
 
 ## Known limits (please read)
 * The frontend production build and browser import of the photo AI library have been verified. Full account creation, pet registration, and lost/found matching still need end-to-end verification against the live Supabase project.
-* **AI accuracy is unmeasured.** CLIP can misclassify photos and is not a pet re-identification model; telling similar-looking animals apart or recognizing the same pet from another angle is unreliable. Treat matches as leads. Registration fails closed if the self-hosted AI service is unavailable. Have admins moderate reports.
+* **AI accuracy is unmeasured.** CLIP can misclassify photos and is not a pet re-identification model; telling similar-looking animals apart or recognizing the same pet from another angle is unreliable. Treat matches as leads. Have admins moderate reports.
 * Phone verification by SMS OTP is not included (needs an SMS provider). E-mail verification is enforced.
 * WhatsApp uses the standard click-to-share link. Automated WhatsApp Business messages need a Meta business account.
 * The AI service downloads its model files on first startup and needs sufficient RAM/storage to run CLIP locally. User photos are processed by your configured AI service, not sent to an external AI inference provider.
