@@ -1,11 +1,10 @@
-// Cloudflare Pages verifies pet photos and creates embeddings; browser CLIP is only a fallback.
+// Pet photo checks run in the self-hosted AI service; report analysis can run in-browser.
 import { supabase } from './supabase';
 
 const AI_URL = (import.meta.env.VITE_AI_URL || '').replace(/\/$/, '');
-const ANALYZE_URL = AI_URL ? `${AI_URL}/analyze` : '/api/ai/analyze';
 const MODEL = 'Xenova/clip-vit-base-patch32';
 
-export const aiMode = AI_URL ? 'server' : 'cloudflare';
+export const aiMode = AI_URL ? 'self-hosted' : 'browser';
 export const toVector = (arr) => `[${arr.join(',')}]`;
 
 function embeddingModelFor(result) {
@@ -15,9 +14,12 @@ function embeddingModelFor(result) {
 }
 
 const ANIMALS = {
-  'a dog': 'Dog', 'a puppy': 'Dog', 'a cat': 'Cat', 'a kitten': 'Cat', 'a bird': 'Bird', 'a parrot': 'Bird', 'a pigeon': 'Bird',
-  'a cow': 'Cow', 'a calf': 'Cow', 'a buffalo': 'Cow', 'a goat': 'Goat', 'a horse': 'Horse', 'a rabbit': 'Rabbit', 'a sheep': 'Sheep',
-  'a pig': 'Pig', 'a hamster': 'Other', 'a guinea pig': 'Other', 'a tortoise': 'Other',
+  'a dog': 'Dog', 'a puppy': 'Dog', 'a cat': 'Cat', 'a kitten': 'Cat',
+  'a bird': 'Bird', 'a parrot': 'Bird', 'a pigeon': 'Bird',
+  'a cow': 'Cow', 'a calf': 'Cow', 'a buffalo': 'Cow', 'an ox': 'Cow',
+  'a goat': 'Goat', 'a horse': 'Horse', 'a pony': 'Horse', 'a rabbit': 'Rabbit',
+  'a sheep': 'Sheep', 'a lamb': 'Sheep', 'a pig': 'Pig', 'a piglet': 'Pig',
+  'a hamster': 'Other', 'a guinea pig': 'Other', 'a tortoise': 'Other',
 };
 const NOT_PETS = ['a person', 'a human face', 'a selfie', 'a car', 'a motorcycle', 'a building', 'a landscape', 'a plate of food',
   'a document with text', 'a screenshot', 'a cartoon drawing', 'a toy', 'a plant', 'a piece of furniture', 'a logo', 'a wild animal in a forest', 'an empty background'];
@@ -28,7 +30,7 @@ async function analyzeServer(files) {
   const { data } = await supabase.auth.getSession();
   const fd = new FormData();
   files.forEach((f) => fd.append('files', f, f.name));
-  const res = await fetch(ANALYZE_URL, {
+  const res = await fetch(`${AI_URL}/analyze`, {
     method: 'POST', body: fd,
     headers: data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {},
   });
@@ -84,8 +86,7 @@ async function analyzeBrowser(files) {
 
 /** Analyse 1-5 already-compressed photos. Never returns an unchecked result: failures throw. */
 export async function analyzePhotos(files) {
-  const { data } = await supabase.auth.getSession();
-  if (AI_URL || data.session) {
+  if (AI_URL) {
     try { return await analyzeServer(files); } catch (e) { if (e.fatal) throw e; /* network problem: fall back to the browser model */ }
   }
   try { return await analyzeBrowser(files); } catch (e) {
@@ -99,10 +100,11 @@ async function petServiceRequest(path, body) {
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
   if (!data.session) throw new Error('Sign in with a verified account to register or verify a pet.');
+  if (!AI_URL) throw new Error('The self-hosted AI service is not configured. Start the PetNova AI service and set VITE_AI_URL.');
 
   let response;
   try {
-    response = await fetch(path, {
+    response = await fetch(`${AI_URL}${path}`, {
       method: 'POST',
       body,
       headers: { Authorization: `Bearer ${data.session.access_token}` },
@@ -119,13 +121,13 @@ export async function registerPetWithAi(files, fields) {
   const body = new FormData();
   files.forEach((file) => body.append('files', file, file.name));
   Object.entries(fields).forEach(([key, value]) => body.append(key, value || ''));
-  return petServiceRequest('/api/pets/register', body);
+  return petServiceRequest('/pets/register', body);
 }
 
 export async function verifyRegisteredPetWithAi(id, files = []) {
   const body = new FormData();
   files.forEach((file) => body.append('files', file, file.name));
-  return petServiceRequest(`/api/pets/${encodeURIComponent(id)}/verify`, body);
+  return petServiceRequest(`/pets/${encodeURIComponent(id)}/verify`, body);
 }
 
 /** Throws unless every photo shows a pet and the predominant detected animal fits the selected type. */

@@ -1,11 +1,10 @@
-"""PetNova AI service (Python / FastAPI / PyTorch / CLIP).
+"""PetNova AI service (Python / FastAPI / PyTorch / YOLOS / CLIP).
 
 POST /analyze   multipart "files" (1-5 images)
   -> per-photo pet verification + detected species, and ONE embedding (mean of the pet photos) for matching.
 
-Why CLIP: one model gives both (a) zero-shot "is this a pet, and which animal" and (b) an image embedding that
-can be compared with cosine similarity. Embeddings use horizontal-flip test-time augmentation, and several
-photos of the same animal are averaged, which makes matching more stable.
+YOLOS detects common pet/livestock objects locally; CLIP provides a broader species fallback and image embeddings
+for matching. Embeddings use horizontal-flip test-time augmentation, and several photos are averaged.
 
 IMPORTANT: matching thresholds must be calibrated on real photo pairs before you rely on them (Admin > AI matching).
 """
@@ -21,12 +20,14 @@ import torch
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageOps
-from transformers import CLIPModel, CLIPProcessor
+from transformers import CLIPModel, CLIPProcessor, YolosForObjectDetection, YolosImageProcessor
 
 # The database column is vector(512). Keep a 512-d model (ViT-B/32 or ViT-B/16) unless you change the schema.
 MODEL_ID = os.getenv("CLIP_MODEL", "openai/clip-vit-base-patch32")
 EMBEDDING_MODEL = MODEL_ID.rsplit("/", 1)[-1].lower()
 PET_THRESHOLD = float(os.getenv("PET_THRESHOLD", "0.60"))
+DETECTOR_THRESHOLD = float(os.getenv("DETECTOR_THRESHOLD", "0.35"))
+DETECTOR_MODEL_ID = os.getenv("PET_DETECTOR_MODEL", "hustvl/yolos-small")
 MAX_FILES = 5
 MAX_BYTES = 8 * 1024 * 1024
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
@@ -38,8 +39,10 @@ PET_SPECIES = {"Dog", "Cat", "Bird", "Cow", "Goat", "Horse", "Rabbit", "Sheep", 
 # label -> species name used by PetNova
 ANIMALS = {
     "a dog": "Dog", "a puppy": "Dog", "a cat": "Cat", "a kitten": "Cat",
-    "a bird": "Bird", "a parrot": "Bird", "a pigeon": "Bird", "a cow": "Cow", "a calf": "Cow", "a buffalo": "Cow",
-    "a goat": "Goat", "a horse": "Horse", "a rabbit": "Rabbit", "a sheep": "Sheep", "a pig": "Pig",
+    "a bird": "Bird", "a parrot": "Bird", "a pigeon": "Bird",
+    "a cow": "Cow", "a calf": "Cow", "a buffalo": "Cow", "an ox": "Cow",
+    "a goat": "Goat", "a horse": "Horse", "a pony": "Horse", "a rabbit": "Rabbit",
+    "a sheep": "Sheep", "a lamb": "Sheep", "a pig": "Pig", "a piglet": "Pig",
     "a hamster": "Other", "a guinea pig": "Other", "a tortoise": "Other",
 }
 NOT_PETS = [
@@ -52,7 +55,17 @@ TEMPLATES = ["a photo of {}.", "a close-up photo of {}.", "a blurry photo of {}.
 device = "cuda" if torch.cuda.is_available() else "cpu"
 model = CLIPModel.from_pretrained(MODEL_ID).to(device).eval()
 processor = CLIPProcessor.from_pretrained(MODEL_ID)
+detector = YolosForObjectDetection.from_pretrained(DETECTOR_MODEL_ID).to(device).eval()
+detector_processor = YolosImageProcessor.from_pretrained(DETECTOR_MODEL_ID)
 LABELS = list(ANIMALS) + NOT_PETS
+DETECTOR_ANIMALS = {
+    "bird": "Bird",
+    "cat": "Cat",
+    "cow": "Cow",
+    "dog": "Dog",
+    "horse": "Horse",
+    "sheep": "Sheep",
+}
 
 
 @torch.no_grad()
@@ -109,13 +122,14 @@ def _open(data: bytes) -> Image.Image:
     return img
 
 
-def _verified_pet_images(data_list: list[bytes], species: str) -> tuple[list[bytes], list[float]]:
-    if species not in PET_SPECIES:
-        raise HTTPException(422, "Choose a supported animal type.")
+def _verified_pet_images(data_list: list[bytes], species: str | None = None) -> tuple[list[bytes], list[float], str]:
+    if species is not None and species not in PET_SPECIES:
+        raise HTTPException(422, "This pet type is not supported.")
     if not 1 <= len(data_list) <= 3:
         raise HTTPException(422, "Upload between 1 and 3 pet photos.")
 
     photos, embeddings = [], []
+    detected_species = species
     for index, data in enumerate(data_list, start=1):
         if len(data) > MAX_BYTES:
             raise HTTPException(413, f"Photo {index} is larger than 8 MB.")
@@ -123,9 +137,12 @@ def _verified_pet_images(data_list: list[bytes], species: str) -> tuple[list[byt
         verdict, embedding = _analyze_image(image)
         if not verdict["is_pet"]:
             raise HTTPException(422, f"Photo {index} does not appear to show a pet. Upload a clear photo of your animal.")
-        if verdict["detected_species"] != species:
+        photo_species = verdict["detected_species"]
+        if detected_species is None:
+            detected_species = photo_species
+        if photo_species != detected_species:
             detected = (verdict["detected_species"] or "another animal").lower()
-            raise HTTPException(422, f"Photo {index} looks like {detected}, not {species.lower()}. Upload photos of the selected animal.")
+            raise HTTPException(422, f"Photo {index} looks like {detected}, not the same animal type as the other photos. Upload photos of one pet.")
         output = io.BytesIO()
         image.save(output, format="JPEG", quality=90)
         photos.append(output.getvalue())
@@ -133,7 +150,7 @@ def _verified_pet_images(data_list: list[bytes], species: str) -> tuple[list[byt
 
     mean_embedding = torch.stack(embeddings).mean(dim=0)
     mean_embedding = (mean_embedding / mean_embedding.norm()).cpu().tolist()
-    return photos, mean_embedding
+    return photos, mean_embedding, detected_species
 
 
 def _require_pet_write_config() -> None:
@@ -204,11 +221,32 @@ def _analyze_image(img: Image.Image) -> tuple[dict, torch.Tensor]:
             pet_probability += p
             species_scores[ANIMALS[label]] = species_scores.get(ANIMALS[label], 0.0) + p
     detected = max(species_scores, key=species_scores.get) if species_scores else None
+    detector_inputs = detector_processor(images=img, return_tensors="pt").to(device)
+    detector_outputs = detector(**detector_inputs)
+    target_sizes = torch.tensor([img.size[::-1]])
+    detections = detector_processor.post_process_object_detection(
+        detector_outputs,
+        threshold=DETECTOR_THRESHOLD,
+        target_sizes=target_sizes,
+    )[0]
+    detected_animals = {}
+    for score, label_id in zip(detections["scores"], detections["labels"]):
+        label = detector.config.id2label[int(label_id)].lower()
+        species = DETECTOR_ANIMALS.get(label)
+        if species:
+            detected_animals[species] = max(detected_animals.get(species, 0.0), float(score))
+    if detected_animals:
+        detected = max(detected_animals, key=detected_animals.get)
+        pet_probability = detected_animals[detected]
+        species_scores = detected_animals
+        is_pet = True
+    else:
+        is_pet = pet_probability >= PET_THRESHOLD
     return (
         {
-            "is_pet": pet_probability >= PET_THRESHOLD,
+            "is_pet": is_pet,
             "pet_probability": round(pet_probability, 4),
-            "detected_species": detected if pet_probability >= PET_THRESHOLD else None,
+            "detected_species": detected if is_pet else None,
             "species_scores": {k: round(v, 4) for k, v in sorted(species_scores.items(), key=lambda kv: -kv[1])[:3]},
         },
         emb,
@@ -217,7 +255,14 @@ def _analyze_image(img: Image.Image) -> tuple[dict, torch.Tensor]:
 
 @app.get("/health")
 def health():
-    return {"ok": True, "model": MODEL_ID, "device": device, "pet_threshold": PET_THRESHOLD}
+    return {
+        "ok": True,
+        "model": MODEL_ID,
+        "detector": DETECTOR_MODEL_ID,
+        "device": device,
+        "pet_threshold": PET_THRESHOLD,
+        "detector_threshold": DETECTOR_THRESHOLD,
+    }
 
 
 @app.post("/analyze")
@@ -245,13 +290,10 @@ async def analyze(files: list[UploadFile] = File(...), authorization: str | None
 async def register_pet(
     files: list[UploadFile] = File(...),
     name: str = Form(...),
-    species: str = Form(...),
     breed: str = Form(""),
     color: str = Form(""),
-    age: str = Form(""),
     gender: str = Form(""),
     marks: str = Form(""),
-    microchip: str = Form(""),
     authorization: str | None = Header(default=None),
 ):
     user_id = await require_verified_user(authorization)
@@ -264,17 +306,14 @@ async def register_pet(
     name = name.strip()
     if not name or len(name) > 60:
         raise HTTPException(422, "Pet name must be between 1 and 60 characters.")
-    fields = {
-        "breed": (breed, 80),
-        "color": (color, 80),
-        "age": (age, 40),
-        "gender": (gender, 20),
-        "marks": (marks, 300),
-        "microchip": (microchip, 100),
-    }
-    for label, (value, limit) in fields.items():
-        if len(value.strip()) > limit:
-            raise HTTPException(422, f"{label.capitalize()} must be {limit} characters or fewer.")
+    if not color.strip() or len(color.strip()) > 80:
+        raise HTTPException(422, "Colour is required and must be 80 characters or fewer.")
+    if gender.strip() not in {"Female", "Male", "Unknown"}:
+        raise HTTPException(422, "Choose Female, Male, or Unknown for gender.")
+    if not marks.strip() or len(marks.strip()) > 300:
+        raise HTTPException(422, "Describe a distinctive feature in 300 characters or fewer.")
+    if len(breed.strip()) > 80:
+        raise HTTPException(422, "Breed must be 80 characters or fewer.")
 
     data_list = []
     for index, file in enumerate(files, start=1):
@@ -282,7 +321,7 @@ async def register_pet(
         if len(data) > MAX_BYTES:
             raise HTTPException(413, f"Photo {index} is larger than 8 MB.")
         data_list.append(data)
-    verified_photos, embedding = _verified_pet_images(data_list, species)
+    verified_photos, embedding, species = _verified_pet_images(data_list)
     pet_id = str(uuid4())
     urls, paths = await _upload_pet_photos(user_id, pet_id, [verified_photos[0]])
     payload = {
@@ -290,12 +329,10 @@ async def register_pet(
         "owner_id": user_id,
         "name": name,
         "species": species,
-        "breed": breed.strip() or None,
+        "breed": (breed.strip() or None) if species == "Dog" else None,
         "color": color.strip() or None,
-        "age": age.strip() or None,
         "gender": gender.strip() or None,
         "marks": marks.strip() or None,
-        "microchip": microchip.strip() or None,
         "photo_url": urls[0],
         "embedding": f"[{','.join(str(value) for value in embedding)}]",
         "embedding_model": EMBEDDING_MODEL,
@@ -359,7 +396,7 @@ async def verify_existing_pet(
             if len(data) > MAX_BYTES:
                 raise HTTPException(413, f"Photo {index} is larger than 8 MB.")
             data_list.append(data)
-        verified_photos, embedding = _verified_pet_images(data_list, pet["species"])
+        verified_photos, embedding, _ = _verified_pet_images(data_list, pet["species"])
         urls, paths = await _upload_pet_photos(user_id, pet_uuid, [verified_photos[0]])
         new_photo_url = urls[0]
     else:
@@ -379,7 +416,7 @@ async def verify_existing_pet(
                             raise HTTPException(413, "The saved photo is larger than 8 MB. Upload a smaller clear photo.")
         except httpx.HTTPError as error:
             raise HTTPException(502, "Could not load the saved photo for verification. Please try again.") from error
-        verified_photos, embedding = _verified_pet_images([bytes(image_data)], pet["species"])
+        verified_photos, embedding, _ = _verified_pet_images([bytes(image_data)], pet["species"])
 
     payload = {
         "embedding": f"[{','.join(str(value) for value in embedding)}]",

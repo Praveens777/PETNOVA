@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
+import { CircleCheck } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { Field, PhotoInput, PetCard, Empty, Spinner } from '../components/Common';
@@ -10,11 +11,10 @@ import { useNotifications } from '../lib/notifications';
 import { registerPetWithAi, verifyRegisteredPetWithAi } from '../lib/ai';
 import { alertsState, disableAlerts, enableAlerts } from '../lib/push';
 import { useInstall } from '../lib/install';
-import { SPECIES, SPECIES_CODES, compressImage, copyText, esc, fmtDate, placeholderImg } from '../lib/util';
+import { SPECIES_CODES, compressImage, copyText, esc, fmtDate, placeholderImg } from '../lib/util';
 
 const TABS = [['profile', 'My Profile'], ['pets', 'My Pets'], ['lost', 'Lost Reports'], ['found', 'Found Reports'], ['sightings', 'My Sightings'], ['matches', 'AI Matches'],
   ['qr', 'QR Codes'], ['scans', 'QR Scan History'], ['notifications', 'Notifications'], ['messages', 'Messages'], ['saved', 'Saved Pets'], ['settings', 'Settings']];
-
 export default function Dashboard() {
   const [sp, setSp] = useSearchParams();
   const tab = sp.get('tab') || 'profile';
@@ -57,8 +57,8 @@ function Pets() {
   const [busy, setBusy] = useState('');
   const [verifying, setVerifying] = useState('');
   const [verifyErrors, setVerifyErrors] = useState({});
-  const [rows, reload] = useRows(() => supabase.from('pets').select('id,name,species,breed,color,photo_url,license_no,ai_verified_at').eq('owner_id', user.id).order('created_at', { ascending: false }));
-  const [f, setF] = useState({ name: '', species: 'Dog', breed: '', color: '', age: '', gender: '', marks: '', microchip: '' });
+  const [rows, reload] = useRows(() => supabase.from('pets').select('id,name,species,breed,color,marks,photo_url,license_no,ai_verified_at').eq('owner_id', user.id).order('created_at', { ascending: false }));
+  const [f, setF] = useState({ name: '', breed: '', color: '', gender: '', marks: '' });
   const [files, setFiles] = useState([]);
   const [err, setErr] = useState('');
   const petLimitReached = rows?.length >= MAX_PETS_PER_ACCOUNT;
@@ -67,12 +67,12 @@ function Pets() {
     if (petLimitReached) return setErr(`Each account can register up to ${MAX_PETS_PER_ACCOUNT} pets.`);
     if (!files.length) return setErr('Add at least one clear photo. AI uses it to verify the pet and to match it if it is ever lost.');
     try {
-      setBusy('Secure AI is checking each photo against the selected animal type…');
+      setBusy('Self-hosted AI is identifying your pet from the photos…');
       const prepared = await Promise.all(files.map((x) => compressImage(x)));
       const data = await registerPetWithAi(prepared, f);
       const { data: n } = await supabase.rpc('process_pet', { pid: data.id });
-      toast(n > 0 ? `${data.name} registered. ${n} found pet${n > 1 ? 's look' : ' looks'} similar, check your alerts.` : `${data.name} registered. License ${data.license_no}`, { type: 'success' });
-      setF({ ...f, name: '', breed: '', color: '', marks: '', microchip: '' }); setFiles([]); reload();
+      toast(n > 0 ? `${data.name} registered as ${data.species}. ${n} found pet${n > 1 ? 's look' : ' looks'} similar, check your alerts.` : `${data.name} registered as ${data.species}. License ${data.license_no}`, { type: 'success' });
+      setF({ name: '', breed: '', color: '', gender: '', marks: '' }); setFiles([]); reload();
     } catch (x) { setErr(x.message); } finally { setBusy(''); }
   }
   async function verify(pet, selectedFiles = []) {
@@ -87,21 +87,21 @@ function Pets() {
   return <><H>My Registered Pets</H>
     <form onSubmit={add} className="card mb-6 space-y-4"><h2 className="font-extrabold">Register a pet</h2>
       <div className="grid gap-4 md:grid-cols-3">
-        <Field label="Name"><input required className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Animal"><select className="input" value={f.species} onChange={(e) => setF({ ...f, species: e.target.value })}>{SPECIES.map((s) => <option key={s}>{s}</option>)}</select></Field>
-        {['breed', 'color', 'age', 'gender'].map((k) => <Field key={k} label={k[0].toUpperCase() + k.slice(1)}><input className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>)}
-        <Field label="Distinctive marks" hint="Optional: spots, stripes, scars, patches, or other identifying features."><input className="input" value={f.marks} onChange={(e) => setF({ ...f, marks: e.target.value })} /></Field>
-        <Field label="Microchip ID" hint="Optional: the ID from your vet or microchip paperwork. Leave blank if your pet has no chip."><input className="input" value={f.microchip} onChange={(e) => setF({ ...f, microchip: e.target.value })} /></Field>
+        <Field label="Pet name"><input required maxLength={60} className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Colour"><input required maxLength={80} className="input" value={f.color} onChange={(e) => setF({ ...f, color: e.target.value })} /></Field>
+        <Field label="Gender"><select required className="input" value={f.gender} onChange={(e) => setF({ ...f, gender: e.target.value })}><option value="">Select gender</option><option>Female</option><option>Male</option><option>Unknown</option></select></Field>
+        <Field label="Breed (optional; dogs only)" hint="Leave blank for cats, cows, or other animals."><input maxLength={80} className="input" value={f.breed} onChange={(e) => setF({ ...f, breed: e.target.value })} /></Field>
+        <Field label="What makes your pet unique?" hint="Required: describe markings or features that help identify your pet."><input required maxLength={300} className="input" value={f.marks} onChange={(e) => setF({ ...f, marks: e.target.value })} placeholder="For example: white paws, black patch over one eye" /></Field>
       </div>
       <PhotoInput files={files} setFiles={setFiles} max={3} required />
-      <p className="text-xs text-cocoa-soft">Register up to {MAX_PETS_PER_ACCOUNT} pets per account{rows ? ` (${rows.length}/${MAX_PETS_PER_ACCOUNT} registered)` : ''}. Add up to 3 photos (face, side, full body). Server-side AI checks every photo against the selected animal type; registration is blocked if the check is unavailable or any photo fails. Each approved pet gets a unique license number ({Object.entries(SPECIES_CODES).map(([s, c]) => `${c} = ${s}`).join(', ')}).</p>
-      <p className="text-xs text-cocoa-soft">After verification, the pet’s name, species, breed, color, age, gender, photo, and license are public. Your email, contact details, microchip ID, and location are not shown.</p>
+      <p className="text-xs text-cocoa-soft">Register up to {MAX_PETS_PER_ACCOUNT} pets per account{rows ? ` (${rows.length}/${MAX_PETS_PER_ACCOUNT} registered)` : ''}. Add a clear, well-lit photo with your pet visible and in focus. For better matching, you can add up to 3 photos showing its face, side, and full body. AI identifies the animal type from the photos and checks that they show the same type; the identified type appears on your pet listing.</p>
+      <p className="text-xs text-cocoa-soft">After verification, the pet’s name, AI-identified species, optional dog breed, colour, gender, photo, and license are public. Your email, contact details, and precise location are not shown.</p>
       {petLimitReached && <p className="rounded-2xl bg-amber-100 p-3 text-sm text-amber-800">You have reached the 5-pet limit for this account.</p>}
       {err && <p className="rounded-2xl bg-red-100 p-3 text-sm text-red-700">{err}</p>}<button className="btn-primary" disabled={!!busy || !rows || petLimitReached}>{busy || 'Register & create QR tag'}</button></form>
     {!rows ? <Spinner /> : rows.length === 0 ? <Empty>No pets registered yet.</Empty> : <div className="grid gap-4 md:grid-cols-2">{rows.map((p) => (
-      <div key={p.id} className="card flex gap-4 !p-4"><img src={p.photo_url || placeholderImg} alt="" className="h-24 w-24 rounded-2xl object-cover" /><div className="min-w-0 flex-1"><p className="text-lg font-extrabold">{p.name}</p><p className="text-sm text-cocoa-soft">{[p.species, p.breed, p.color].filter(Boolean).join(' · ')}</p>
+      <div key={p.id} className="card flex gap-4 !p-4"><img src={p.photo_url || placeholderImg} alt="" className="h-24 w-24 rounded-2xl object-cover" /><div className="min-w-0 flex-1"><p className="text-lg font-extrabold">{p.name}</p><p className="text-sm text-cocoa-soft">{[p.species, p.breed, p.color].filter(Boolean).join(' · ')}</p>{p.marks && <p className="mt-1 text-xs text-cocoa-soft">Unique features: {p.marks}</p>}
         {p.ai_verified_at && <button className="block max-w-full truncate font-mono text-xs font-bold text-nova" title="Copy license number" onClick={async () => toast((await copyText(p.license_no)) ? 'License copied' : p.license_no, { type: 'success' })}>🪪 {p.license_no}</button>}
-        {p.ai_verified_at ? <span className="badge mt-2 inline-flex bg-green-100 text-green-800">AI verified</span> : <div className="mt-2 space-y-2">
+        {p.ai_verified_at ? <span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-1 text-sm font-bold text-green-800" title="AI identified the animal in this photo; it does not verify identity or ownership"><CircleCheck className="h-5 w-5" aria-hidden="true" />AI identified: {p.species}</span> : <div className="mt-2 space-y-2">
           <span className="badge bg-amber-100 text-amber-800">Not publicly listed until verified</span>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn-ghost !px-3 !py-1 text-xs" disabled={!!verifying} onClick={() => verify(p)}>{verifying === p.id ? 'Checking…' : 'Verify saved photo'}</button>

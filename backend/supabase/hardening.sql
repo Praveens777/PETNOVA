@@ -1,6 +1,6 @@
 -- PetNova security hardening.
 -- Run in Supabase -> SQL Editor after schema.sql. It is safe to rerun; existing embeddings are tagged as legacy CLIP.
--- Existing deployments: deploy the updated Cloudflare Pages app and configure its AI binding/secrets before running this script.
+-- Existing deployments: configure the self-hosted PetNova AI service before enabling verified pet registration.
 -- Registration requires both the Pages Functions and this migration; it revokes direct browser pet writes.
 
 -- ============ 1. QR TAGS: stop notification spam, phishing text and scripted abuse ============

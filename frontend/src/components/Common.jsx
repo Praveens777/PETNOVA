@@ -75,7 +75,7 @@ export function PhotoInput({ files, setFiles, max = 5, required }) {
   return (
     <div>
       <span className="label">Photos (up to {max}){required && ' *'}</span>
-      <input type="file" accept="image/*" multiple onChange={pick} className="input" />
+      <input type="file" accept="image/*" multiple required={required && files.length === 0} onChange={pick} className="input" />
       <div className="mt-3 flex flex-wrap gap-3">
         {files.map((f, i) => (
           <div key={i} className="relative">

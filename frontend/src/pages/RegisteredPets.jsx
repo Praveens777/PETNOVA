@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { CircleCheck } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { Empty, Spinner } from '../components/Common';
 import { placeholderImg } from '../lib/util';
@@ -84,8 +85,9 @@ function DirectoryColumn({ title, pets, verified = false }) {
               <div className="space-y-2 p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xl font-extrabold">{pet.name}</h3>
-                  <span className={`badge ${verified ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>
-                    {verified ? 'AI photo check passed' : 'Not AI-checked'}
+                  <span className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-bold ${verified ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>
+                    {verified && <CircleCheck className="h-5 w-5" aria-hidden="true" />}
+                    {verified ? `AI identified: ${pet.species}` : 'Not AI-checked'}
                   </span>
                 </div>
                 <p className="text-sm text-cocoa-soft">{[pet.species, pet.breed, pet.color].filter(Boolean).join(' · ')}</p>
