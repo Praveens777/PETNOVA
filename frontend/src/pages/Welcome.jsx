@@ -7,8 +7,9 @@ export default function Welcome() {
         <p className="text-5xl" aria-hidden="true">🐾</p>
         <h1 className="text-3xl font-extrabold">Welcome to PetNova</h1>
         <p className="text-cocoa-soft">Register your pet to get a license number and QR collar tag, or skip this and explore PetNova first.</p>
-        <Link to="/dashboard?tab=pets" className="btn-primary w-full">Add your pet and photos</Link>
-        <Link to="/" className="btn-ghost w-full">Skip for now and explore PetNova</Link>
+        <Link to="/dashboard?tab=add_pet" className="btn-primary w-full">Add your pet and photos</Link>
+        <Link to="/feed" className="btn-ghost w-full">Explore Community Feed</Link>
+        <Link to="/" className="btn-ghost w-full">Skip for now and go Home</Link>
       </div>
     </div>
   );

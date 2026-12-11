@@ -1,6 +1,8 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MapPin, Clock, Share2, FlaskConical } from 'lucide-react';
+import { MapPin, Clock, Share2, FlaskConical, Camera, Upload, X } from 'lucide-react';
 import { fmtDay, placeholderImg, reportUrl, whatsappLink } from '../lib/util';
+import CameraModal from './CameraModal';
 
 const STATUS = {
   lost: 'bg-red-100 text-red-700',
@@ -70,20 +72,88 @@ export function Field({ label, children, hint }) {
   );
 }
 
-export function PhotoInput({ files, setFiles, max = 5, required }) {
-  const pick = (e) => setFiles([...files, ...Array.from(e.target.files)].slice(0, max));
+function FileThumb({ file, onRemove }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return (
+    <div className="relative">
+      {src && <img src={src} alt={file.name || 'Selected photo'} className="h-20 w-20 rounded-2xl object-cover" />}
+      <button
+        type="button"
+        aria-label="Remove photo"
+        onClick={onRemove}
+        className="absolute -right-2 -top-2 grid h-6 w-6 place-items-center rounded-full bg-cocoa text-xs text-white hover:bg-red-600"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
+export function PhotoInput({ files, setFiles, max = 5, required, label }) {
+  const [camOpen, setCamOpen] = useState(false);
+  const inputRef = useRef(null);
+  const full = files.length >= max;
+
+  const addFiles = (incoming) => {
+    if (!incoming?.length) return;
+    setFiles([...files, ...incoming].slice(0, max));
+  };
+
+  const pick = (e) => {
+    addFiles(Array.from(e.target.files || []));
+    e.target.value = '';
+  };
+
   return (
     <div>
-      <span className="label">Photos (up to {max}){required && ' *'}</span>
-      <input type="file" accept="image/*" multiple required={required && files.length === 0} onChange={pick} className="input" />
-      <div className="mt-3 flex flex-wrap gap-3">
-        {files.map((f, i) => (
-          <div key={i} className="relative">
-            <img src={URL.createObjectURL(f)} alt="" className="h-20 w-20 rounded-2xl object-cover" />
-            <button type="button" aria-label="Remove photo" onClick={() => setFiles(files.filter((_, j) => j !== i))} className="absolute -right-2 -top-2 h-6 w-6 rounded-full bg-cocoa text-xs text-white">×</button>
-          </div>
-        ))}
+      <span className="label">{label || `Photos (up to ${max})`}{required && ' *'}</span>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={full}
+          onClick={() => setCamOpen(true)}
+          className="btn-primary !px-4 !py-2.5 text-sm"
+        >
+          <Camera className="h-4 w-4" /> Take Live Photo
+        </button>
+        <button
+          type="button"
+          disabled={full}
+          onClick={() => inputRef.current?.click()}
+          className="btn-ghost !px-4 !py-2.5 text-sm"
+        >
+          <Upload className="h-4 w-4" /> Upload Photo{max > 1 ? 's' : ''}
+        </button>
+        <input
+          ref={inputRef}
+          type="file"
+          accept="image/*"
+          multiple={max > 1}
+          onChange={pick}
+          className="hidden"
+        />
       </div>
+      <p className="mt-1.5 text-xs text-cocoa-soft">
+        {files.length}/{max} selected — click a live picture with your camera or upload from device.
+      </p>
+      {files.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-3">
+          {files.map((f, i) => (
+            <FileThumb key={`${f.name}-${f.size}-${i}`} file={f} onRemove={() => setFiles(files.filter((_, j) => j !== i))} />
+          ))}
+        </div>
+      )}
+      <CameraModal
+        open={camOpen}
+        onClose={() => setCamOpen(false)}
+        onCapture={(file) => addFiles([file])}
+        title="Click Live Pet Photo"
+      />
     </div>
   );
 }

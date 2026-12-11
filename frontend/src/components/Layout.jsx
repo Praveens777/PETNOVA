@@ -6,8 +6,8 @@ import { useNotifications } from '../lib/notifications';
 import { configured } from '../lib/supabase';
 
 const links = [
-  ['/pets', 'Find a Pet'], ['/registered-pets', 'Registered Pets'], ['/report/lost', 'Report Lost'], ['/report/found', 'Report Found'],
-  ['/match', 'AI Match'], ['/rescue', 'Rescue Network'], ['/stories', 'Success Stories'], ['/care', 'Pet Care'],
+  ['/feed', 'Feed'], ['/pets', 'Find a Pet'], ['/registered-pets', 'Registered'], ['/scan', 'Scan / Found'],
+  ['/report/lost', 'Report Lost'], ['/match', 'AI Match'], ['/rescue', 'Rescue'], ['/stories', 'Stories'],
 ];
 
 export function Navbar() {
@@ -83,7 +83,7 @@ export function Footer() {
         </div>
         <div className="space-y-2 text-sm">
           <p className="font-bold text-nova-gold">Platform</p>
-          {[['/pets', 'Find a Pet'], ['/registered-pets', 'Registered Pets'], ['/match', 'AI Matching'], ['/rescue', 'Rescue Network'], ['/stories', 'Success Stories']].map(([to, t]) => <Link key={to} to={to} className="block hover:text-nova-gold">{t}</Link>)}
+          {[['/feed', 'Community Feed'], ['/pets', 'Find a Pet'], ['/registered-pets', 'Registered Pets'], ['/scan', 'Scan QR / Found Pet'], ['/match', 'AI Matching'], ['/rescue', 'Rescue Network'], ['/stories', 'Success Stories']].map(([to, t]) => <Link key={to} to={to} className="block hover:text-nova-gold">{t}</Link>)}
         </div>
         <div className="space-y-2 text-sm">
           <p className="font-bold text-nova-gold">Help</p>
