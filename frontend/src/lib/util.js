@@ -2,6 +2,18 @@ import { supabase } from './supabase';
 
 export const BENGALURU = [12.9716, 77.5946];
 export const SPECIES = ['Dog', 'Cat', 'Bird', 'Cow', 'Goat', 'Horse', 'Rabbit', 'Sheep', 'Pig', 'Other'];
+export const PET_ANGLES = [
+  { key: 'front_view', label: 'Front view' },
+  { key: 'left_side', label: 'Left-side view' },
+  { key: 'right_side', label: 'Right-side view' },
+  { key: 'back_view', label: 'Back view' },
+  { key: 'full_body', label: 'Full-body view' },
+  { key: 'face_closeup', label: 'Face close-up' },
+  { key: 'distinctive_markings', label: 'Distinctive markings' },
+];
+
+// Mirrors species_code() in schema.sql. Used for the license legend in the UI.
+export const SPECIES_CODES = { Dog: 'D', Cat: 'C', Bird: 'B', Cow: 'O', Goat: 'G', Horse: 'H', Rabbit: 'R', Sheep: 'S', Pig: 'P', Other: 'X' };
 
 export function haversine(lat1, lng1, lat2, lng2) {
   const r = (d) => (d * Math.PI) / 180;
@@ -33,18 +45,19 @@ export async function compressImage(file, max = 1280, quality = 0.85) {
   } catch { return file; }
 }
 
-/** Upload files to the pet-photos bucket under <uid>/<folder>/ and return public URLs. */
+/** Upload files to the pet-photos bucket under <uid>/<folder>/ in parallel and return public URLs. */
 export async function uploadPhotos(files, uid, folder = 'reports') {
-  const urls = [];
-  for (const f of files) {
-    const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
-    const uidPart = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const path = `${uid}/${folder}/${uidPart}.${ext}`;
-    const { error } = await supabase.storage.from('pet-photos').upload(path, f, { contentType: f.type });
-    if (error) throw error;
-    urls.push(supabase.storage.from('pet-photos').getPublicUrl(path).data.publicUrl);
-  }
-  return urls;
+  if (!files?.length) return [];
+  return Promise.all(
+    files.map(async (f) => {
+      const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+      const uidPart = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const path = `${uid}/${folder}/${uidPart}.${ext}`;
+      const { error } = await supabase.storage.from('pet-photos').upload(path, f, { contentType: f.type });
+      if (error) throw error;
+      return supabase.storage.from('pet-photos').getPublicUrl(path).data.publicUrl;
+    })
+  );
 }
 
 export const copyText = async (text) => {
