@@ -4,8 +4,9 @@ import { CheckCircle2, Crosshair, Eye, PartyPopper, QrCode, Sparkles } from 'luc
 import { useAuth } from '../../lib/auth';
 import { Empty, Field, PhotoInput, Spinner } from '../Common';
 import { MapPicker } from '../Map';
-import { tryAnalyzePets, generateMissingPostAI } from '../../lib/ai';
+import { generateMissingPostAI } from '../../lib/ai';
 import {
+  assertSupabaseConfigured,
   confirmAndPublishMissingPost,
   createMissingDraft,
   isMigrationRequiredError,
@@ -50,14 +51,14 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
     setErr('');
     setPublishedInfo(null);
     try {
+      assertSupabaseConfigured();
       let photoUrls = (selectedPet.photos || []).map((p) => p.photo_url).filter(Boolean);
       if (!photoUrls.length && selectedPet.photo_url) photoUrls = [selectedPet.photo_url];
 
       let preparedExtra = [];
       if (extraFiles.length) {
-        setBusy('Checking & uploading additional missing-pet photos…');
+        setBusy('Uploading additional missing-pet photos…');
         preparedExtra = await Promise.all(extraFiles.map((x) => compressImage(x)));
-        await tryAnalyzePets(preparedExtra, selectedPet.species);
         const uploaded = await uploadPhotos(preparedExtra, user.id, 'lost');
         photoUrls = [...uploaded, ...photoUrls];
       }

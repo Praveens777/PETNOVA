@@ -1,6 +1,12 @@
-import { supabase } from './supabase';
-import { toVector } from './ai';
+import { configured, supabase } from './supabase';
+import { toVector, tryGetPhotoEmbedding } from './ai';
 import { haversine } from './util';
+
+export function assertSupabaseConfigured() {
+  if (!configured) {
+    throw new Error('Supabase is not connected yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to frontend/.env and restart the app.');
+  }
+}
 
 export function isMigrationRequiredError(err) {
   if (!err) return false;
@@ -79,23 +85,25 @@ export async function listOwnerPetsFull(ownerId) {
 }
 
 export async function addPetPhotosBatch({ petId, ownerId, items, replaceAngle = false }) {
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i];
-    if (replaceAngle && it.angle && it.angle !== 'other') {
-      await supabase.from('pet_photos').delete().eq('pet_id', petId).eq('owner_id', ownerId).eq('angle', it.angle);
+  if (!items?.length) return;
+  if (replaceAngle) {
+    const angles = [...new Set(items.map((it) => it.angle).filter((a) => a && a !== 'other'))];
+    if (angles.length) {
+      await supabase.from('pet_photos').delete().eq('pet_id', petId).eq('owner_id', ownerId).in('angle', angles);
     }
-    const { error } = await supabase.from('pet_photos').insert({
-      pet_id: petId,
-      owner_id: ownerId,
-      angle: it.angle || 'other',
-      photo_url: it.photo_url,
-      embedding: it.embedding ? toVector(it.embedding) : null,
-      is_public: it.is_public !== false,
-      ai_accessible: it.ai_accessible !== false,
-      sort_order: i,
-    });
-    if (error && !isMigrationRequiredError(error)) throw error;
   }
+  const rows = items.map((it, i) => ({
+    pet_id: petId,
+    owner_id: ownerId,
+    angle: it.angle || 'other',
+    photo_url: it.photo_url,
+    embedding: it.embedding ? toVector(it.embedding) : null,
+    is_public: it.is_public !== false,
+    ai_accessible: it.ai_accessible !== false,
+    sort_order: i,
+  }));
+  const { error } = await supabase.from('pet_photos').insert(rows);
+  if (error && !isMigrationRequiredError(error)) throw error;
 }
 
 export async function updatePetPrivacySettings(petId, privacy) {
@@ -103,6 +111,119 @@ export async function updatePetPrivacySettings(petId, privacy) {
     .from('pet_privacy_settings')
     .upsert({ pet_id: petId, ...privacy, updated_at: new Date().toISOString() }, { onConflict: 'pet_id' });
   if (error) throw error;
+}
+
+/**
+ * Registers a pet in Supabase immediately without waiting for client-side CLIP downloads.
+ * Uses the single-roundtrip `register_pet_full` RPC when Migration 002 is present,
+ * and falls back cleanly to standard `schema.sql` inserts otherwise.
+ */
+export async function registerPetWithSupabase({ ownerId, fields, photos = [], privacy = {} }) {
+  assertSupabaseConfigured();
+
+  const photoPayload = photos.map((p) => ({
+    angle: p.angle || 'other',
+    photo_url: p.photo_url,
+    is_public: p.is_public !== false,
+    ai_accessible: privacy.allow_ai_matching !== false,
+  }));
+
+  const { data: rpcData, error: rpcErr } = await supabase.rpc('register_pet_full', {
+    p_name: fields.name,
+    p_species: fields.species || 'Dog',
+    p_breed: fields.breed || null,
+    p_color: fields.color || null,
+    p_age: fields.age || null,
+    p_gender: fields.gender || null,
+    p_marks: fields.marks || null,
+    p_microchip: fields.microchip || null,
+    p_weight: fields.weight || null,
+    p_medical_info: fields.medical_info || null,
+    p_vaccination_info: fields.vaccination_info || null,
+    p_owner_contact: fields.owner_contact || null,
+    p_registered_location: fields.registered_location || null,
+    p_photos: photoPayload,
+    p_privacy: privacy,
+  });
+
+  if (!rpcErr && rpcData) return rpcData;
+  if (rpcErr && !isMigrationRequiredError(rpcErr)) throw rpcErr;
+
+  // Fallback for projects running schema.sql + hardening.sql without 002 RPC yet
+  const baseInsert = {
+    owner_id: ownerId,
+    name: fields.name,
+    species: fields.species || 'Dog',
+    breed: fields.breed || null,
+    color: fields.color || null,
+    age: fields.age || null,
+    gender: fields.gender || null,
+    marks: fields.marks || null,
+    microchip: fields.microchip || null,
+    photo_url: photos[0]?.photo_url || null,
+    weight: fields.weight || null,
+    medical_info: fields.medical_info || null,
+    vaccination_info: fields.vaccination_info || null,
+    owner_contact: fields.owner_contact || null,
+    registered_location: fields.registered_location || null,
+    status: 'registered',
+  };
+
+  let { data, error } = await supabase.from('pets').insert(baseInsert).select('id,name,species,license_no,photo_url').single();
+  if (error && isMigrationRequiredError(error)) {
+    const coreInsert = {
+      owner_id: ownerId,
+      name: fields.name,
+      species: fields.species || 'Dog',
+      breed: fields.breed || null,
+      color: fields.color || null,
+      age: fields.age || null,
+      gender: fields.gender || null,
+      marks: fields.marks || null,
+      microchip: fields.microchip || null,
+      photo_url: photos[0]?.photo_url || null,
+    };
+    const retry = await supabase.from('pets').insert(coreInsert).select('id,name,species,license_no,photo_url').single();
+    data = retry.data;
+    error = retry.error;
+  }
+  if (error) throw error;
+
+  const [, , qrRes] = await Promise.all([
+    addPetPhotosBatch({ petId: data.id, ownerId, items: photoPayload }).catch(() => {}),
+    updatePetPrivacySettings(data.id, privacy).catch(() => {}),
+    supabase.from('qr_codes').select('code').eq('pet_id', data.id).eq('active', true).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+  ]);
+
+  let qrCode = qrRes?.data?.code || null;
+  if (!qrCode) {
+    const createdQr = await supabase.from('qr_codes').insert({ pet_id: data.id }).select('code').single();
+    qrCode = createdQr.data?.code || null;
+  }
+
+  return { ...data, qr_code: qrCode };
+}
+
+/**
+ * Generates optional CLIP embeddings in the background after registration finishes
+ * so pet registration never stalls waiting for HuggingFace model downloads.
+ */
+export function updatePetEmbeddingsBackground({ petId, ownerId, files }) {
+  if (!petId || !files?.length) return;
+  (async () => {
+    try {
+      const ai = await tryGetPhotoEmbedding(files, 20000);
+      if (!ai?.embedding) return;
+      const vec = toVector(ai.embedding);
+      await Promise.all([
+        supabase.from('pets').update({ embedding: vec, embedding_model: ai.embedding_model || 'clip-vit-base-patch32' }).eq('id', petId).eq('owner_id', ownerId),
+        supabase.from('pet_photos').update({ embedding: vec }).eq('pet_id', petId).eq('owner_id', ownerId).is('embedding', null),
+      ]);
+      await supabase.rpc('process_pet', { pid: petId });
+    } catch {
+      // Background enhancement is strictly best-effort
+    }
+  })();
 }
 
 // ============ QR LOOKUP, ROTATION & PUBLIC PET ID SEARCH ============

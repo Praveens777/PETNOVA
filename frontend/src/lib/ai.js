@@ -171,10 +171,16 @@ export async function getPhotoEmbedding(files) {
   return { model: MODEL, embedding_model: 'clip-vit-base-patch32', embedding };
 }
 
-/** Best-effort embedding generation that never blocks report submission if AI is unavailable. */
-export async function tryGetPhotoEmbedding(files) {
+/** Best-effort embedding generation that never blocks or hangs report submission if AI is slow/unavailable. */
+export async function tryGetPhotoEmbedding(files, timeoutMs = 8000) {
+  if (!files?.length) return null;
   try {
-    return await getPhotoEmbedding(files);
+    const job = getPhotoEmbedding(files);
+    if (!timeoutMs) return await job;
+    return await Promise.race([
+      job,
+      new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+    ]);
   } catch (e) {
     console.warn('Skipping optional AI embedding:', e);
     return null;

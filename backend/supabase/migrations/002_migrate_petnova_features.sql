@@ -106,6 +106,122 @@ create table if not exists pet_privacy_settings (
 );
 insert into pet_privacy_settings (pet_id) select id from pets on conflict do nothing;
 
+create or replace function create_pet_privacy_default() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into pet_privacy_settings (pet_id) values (new.id) on conflict (pet_id) do nothing;
+  return new;
+end $$;
+revoke all on function create_pet_privacy_default() from public;
+drop trigger if exists pets_create_privacy on pets;
+create trigger pets_create_privacy after insert on pets for each row execute function create_pet_privacy_default();
+
+-- Single-roundtrip atomic pet registration (pet + multi-angle photos + privacy + QR code)
+create or replace function register_pet_full(
+  p_name text,
+  p_species text,
+  p_breed text default null,
+  p_color text default null,
+  p_age text default null,
+  p_gender text default null,
+  p_marks text default null,
+  p_microchip text default null,
+  p_weight text default null,
+  p_medical_info text default null,
+  p_vaccination_info text default null,
+  p_owner_contact text default null,
+  p_registered_location text default null,
+  p_photos jsonb default '[]'::jsonb,
+  p_privacy jsonb default '{}'::jsonb
+) returns json
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  uid uuid := auth.uid();
+  new_pet pets;
+  first_url text;
+  qr_code_val text;
+begin
+  if uid is null or not is_verified() then
+    raise exception 'Verified account required';
+  end if;
+
+  select item->>'photo_url' into first_url
+  from jsonb_array_elements(coalesce(p_photos, '[]'::jsonb)) as item
+  where nullif(item->>'photo_url', '') is not null
+  limit 1;
+
+  insert into pets (
+    owner_id, name, species, breed, color, age, gender, marks, microchip,
+    photo_url, weight, medical_info, vaccination_info, owner_contact, registered_location, status
+  ) values (
+    uid, trim(p_name), coalesce(nullif(trim(p_species), ''), 'Dog'),
+    nullif(trim(coalesce(p_breed, '')), ''), nullif(trim(coalesce(p_color, '')), ''),
+    nullif(trim(coalesce(p_age, '')), ''), nullif(trim(coalesce(p_gender, '')), ''),
+    nullif(trim(coalesce(p_marks, '')), ''), nullif(trim(coalesce(p_microchip, '')), ''),
+    first_url, nullif(trim(coalesce(p_weight, '')), ''),
+    nullif(trim(coalesce(p_medical_info, '')), ''), nullif(trim(coalesce(p_vaccination_info, '')), ''),
+    nullif(trim(coalesce(p_owner_contact, '')), ''), nullif(trim(coalesce(p_registered_location, '')), ''),
+    'registered'
+  )
+  returning * into new_pet;
+
+  if jsonb_typeof(p_photos) = 'array' and jsonb_array_length(p_photos) > 0 then
+    insert into pet_photos (pet_id, owner_id, angle, photo_url, is_public, ai_accessible, sort_order)
+    select
+      new_pet.id,
+      uid,
+      coalesce(nullif(elem->>'angle', ''), 'other'),
+      elem->>'photo_url',
+      coalesce((elem->>'is_public')::boolean, true),
+      coalesce((elem->>'ai_accessible')::boolean, true),
+      idx - 1
+    from jsonb_array_elements(p_photos) with ordinality as t(elem, idx)
+    where nullif(elem->>'photo_url', '') is not null;
+  end if;
+
+  insert into pet_privacy_settings (
+    pet_id, show_pet_name, show_photos, show_distinctive_marks,
+    show_general_location, allow_ai_matching, show_owner_first_name_on_qr, updated_at
+  ) values (
+    new_pet.id,
+    coalesce((p_privacy->>'show_pet_name')::boolean, true),
+    coalesce((p_privacy->>'show_photos')::boolean, true),
+    coalesce((p_privacy->>'show_distinctive_marks')::boolean, true),
+    coalesce((p_privacy->>'show_general_location')::boolean, true),
+    coalesce((p_privacy->>'allow_ai_matching')::boolean, true),
+    coalesce((p_privacy->>'show_owner_first_name_on_qr')::boolean, true),
+    now()
+  )
+  on conflict (pet_id) do update set
+    show_pet_name = excluded.show_pet_name,
+    show_photos = excluded.show_photos,
+    show_distinctive_marks = excluded.show_distinctive_marks,
+    show_general_location = excluded.show_general_location,
+    allow_ai_matching = excluded.allow_ai_matching,
+    show_owner_first_name_on_qr = excluded.show_owner_first_name_on_qr,
+    updated_at = now();
+
+  select code into qr_code_val
+  from qr_codes
+  where pet_id = new_pet.id and active
+  order by created_at desc
+  limit 1;
+
+  if qr_code_val is null then
+    insert into qr_codes (pet_id) values (new_pet.id) returning code into qr_code_val;
+  end if;
+
+  return json_build_object(
+    'id', new_pet.id,
+    'name', new_pet.name,
+    'species', new_pet.species,
+    'license_no', new_pet.license_no,
+    'photo_url', new_pet.photo_url,
+    'qr_code', qr_code_val
+  );
+end $$;
+revoke all on function register_pet_full(text, text, text, text, text, text, text, text, text, text, text, text, text, jsonb, jsonb) from public, anon;
+grant execute on function register_pet_full(text, text, text, text, text, text, text, text, text, text, text, text, text, jsonb, jsonb) to authenticated;
+
 -- ============ 3. QR ROTATION, RICH SCAN LOGS & PUBLIC LOOKUP ============
 alter table qr_codes add column if not exists revoked_at timestamptz;
 alter table qr_codes add column if not exists replaced_by_id uuid references qr_codes on delete set null;
@@ -117,7 +233,7 @@ alter table qr_scans add column if not exists found_report_id uuid;
 alter table qr_scans add column if not exists is_report boolean not null default false;
 
 create or replace function rotate_qr_code(qid uuid) returns table (id uuid, pet_id uuid, code text, active boolean)
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   old_qr qr_codes;
   new_id uuid;
@@ -475,7 +591,7 @@ create or replace function qr_submit_found(
   floc text default null, fnote text default null,
   fname text default null, fphone text default null, fphotos text[] default '{}'
 ) returns json
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   q qr_codes;
   p pets;

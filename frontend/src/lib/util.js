@@ -45,18 +45,19 @@ export async function compressImage(file, max = 1280, quality = 0.85) {
   } catch { return file; }
 }
 
-/** Upload files to the pet-photos bucket under <uid>/<folder>/ and return public URLs. */
+/** Upload files to the pet-photos bucket under <uid>/<folder>/ in parallel and return public URLs. */
 export async function uploadPhotos(files, uid, folder = 'reports') {
-  const urls = [];
-  for (const f of files) {
-    const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
-    const uidPart = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const path = `${uid}/${folder}/${uidPart}.${ext}`;
-    const { error } = await supabase.storage.from('pet-photos').upload(path, f, { contentType: f.type });
-    if (error) throw error;
-    urls.push(supabase.storage.from('pet-photos').getPublicUrl(path).data.publicUrl);
-  }
-  return urls;
+  if (!files?.length) return [];
+  return Promise.all(
+    files.map(async (f) => {
+      const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+      const uidPart = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const path = `${uid}/${folder}/${uidPart}.${ext}`;
+      const { error } = await supabase.storage.from('pet-photos').upload(path, f, { contentType: f.type });
+      if (error) throw error;
+      return supabase.storage.from('pet-photos').getPublicUrl(path).data.publicUrl;
+    })
+  );
 }
 
 export const copyText = async (text) => {

@@ -6,8 +6,12 @@ import { useAuth } from '../../lib/auth';
 import { useToast } from '../Toast';
 import { Field, Empty, Spinner } from '../Common';
 import CameraModal from '../CameraModal';
-import { tryAnalyzePets, toVector } from '../../lib/ai';
-import { addPetPhotosBatch, isMigrationRequiredError, updatePetPrivacySettings } from '../../lib/petnovaApi';
+import {
+  addPetPhotosBatch,
+  assertSupabaseConfigured,
+  registerPetWithSupabase,
+  updatePetEmbeddingsBackground,
+} from '../../lib/petnovaApi';
 import { PET_ANGLES, SPECIES, SPECIES_CODES, compressImage, copyText, placeholderImg, uploadPhotos } from '../../lib/util';
 
 const MAX_PETS_PER_ACCOUNT = 5;
@@ -74,101 +78,57 @@ export function AddPetSection({ petCount = 0, onCreated }) {
     if (petLimitReached) {
       return setErr(`Each account can register up to ${MAX_PETS_PER_ACCOUNT} pets.`);
     }
+    const name = f.name.trim();
+    if (!name) return setErr('Please enter your pet’s name.');
+
     const entries = Object.entries(angleFiles);
-    if (!entries.length) {
-      return setErr('Add at least one clear pet photograph (click a live camera photo or upload any angle).');
-    }
 
     try {
-      setBusy('Checking pet photographs & generating visual profile…');
-      const rawFiles = entries.map(([, v]) => v.file);
-      const prepared = await Promise.all(rawFiles.map((x) => compressImage(x)));
-      const ai = await tryAnalyzePets(prepared, f.species);
+      assertSupabaseConfigured();
 
-      setBusy('Uploading multi-angle photographs to Supabase…');
-      const urls = await uploadPhotos(prepared, user.id, 'pets');
-
-      setBusy('Saving pet profile, privacy & QR tag…');
-      const baseInsert = {
-        owner_id: user.id,
-        name: f.name.trim(),
-        species: f.species,
-        breed: f.breed.trim() || null,
-        color: f.color.trim() || null,
-        age: f.age.trim() || null,
-        gender: f.gender || null,
-        marks: f.marks.trim() || null,
-        microchip: f.microchip.trim() || null,
-        photo_url: urls[0],
-        embedding: ai.embedding ? toVector(ai.embedding) : null,
-        embedding_model: ai.embedding_model || 'clip-vit-base-patch32',
-        weight: f.weight.trim() || null,
-        medical_info: f.medical_info.trim() || null,
-        vaccination_info: f.vaccination_info.trim() || null,
-        owner_contact: f.owner_contact.trim() || null,
-        registered_location: f.registered_location.trim() || null,
-        status: 'registered',
-      };
-
-      let { data, error } = await supabase.from('pets').insert(baseInsert).select().single();
-      if (error && isMigrationRequiredError(error)) {
-        const coreInsert = {
-          owner_id: user.id,
-          name: f.name.trim(),
-          species: f.species,
-          breed: f.breed.trim() || null,
-          color: f.color.trim() || null,
-          age: f.age.trim() || null,
-          gender: f.gender || null,
-          marks: f.marks.trim() || null,
-          microchip: f.microchip.trim() || null,
-          photo_url: urls[0],
-          embedding: ai.embedding ? toVector(ai.embedding) : null,
-          embedding_model: ai.embedding_model || 'clip-vit-base-patch32',
-        };
-        const retry = await supabase.from('pets').insert(coreInsert).select().single();
-        data = retry.data;
-        error = retry.error;
-      }
-      if (error) throw error;
-
-      await addPetPhotosBatch({
-        petId: data.id,
-        ownerId: user.id,
-        items: entries.map(([angleKey], idx) => ({
+      let prepared = [];
+      let uploadedPhotos = [];
+      if (entries.length) {
+        setBusy('Uploading photographs to Supabase…');
+        const rawFiles = entries.map(([, v]) => v.file);
+        prepared = await Promise.all(rawFiles.map((x) => compressImage(x)));
+        const urls = await uploadPhotos(prepared, user.id, 'pets');
+        uploadedPhotos = entries.map(([angleKey], idx) => ({
           angle: angleKey,
           photo_url: urls[idx],
-          embedding: ai.embedding,
           is_public: true,
-          ai_accessible: privacy.allow_ai_matching,
-        })),
-      }).catch(() => {});
-      await updatePetPrivacySettings(data.id, privacy).catch(() => {});
-
-      // DB trigger pets_create_qr auto-creates an active QR tag; only insert if absent
-      let { data: qrRow } = await supabase
-        .from('qr_codes')
-        .select('*')
-        .eq('pet_id', data.id)
-        .eq('active', true)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (!qrRow) {
-        const createdQr = await supabase.from('qr_codes').insert({ pet_id: data.id }).select().single();
-        qrRow = createdQr.data;
+        }));
       }
 
-      const { data: n } = await supabase.rpc('process_pet', { pid: data.id });
+      setBusy('Saving pet profile & QR tag in Supabase…');
+      const data = await registerPetWithSupabase({
+        ownerId: user.id,
+        fields: {
+          name,
+          species: f.species,
+          breed: f.breed.trim(),
+          color: f.color.trim(),
+          age: f.age.trim(),
+          gender: f.gender,
+          marks: f.marks.trim(),
+          microchip: f.microchip.trim(),
+          weight: f.weight.trim(),
+          medical_info: f.medical_info.trim(),
+          vaccination_info: f.vaccination_info.trim(),
+          owner_contact: f.owner_contact.trim(),
+          registered_location: f.registered_location.trim(),
+        },
+        photos: uploadedPhotos,
+        privacy,
+      });
 
-      toast(
-        n > 0
-          ? `${data.name} registered! ${n} found pet${n > 1 ? 's look' : ' looks'} similar—check your alerts.`
-          : `${data.name} registered! License ${data.license_no}`,
-        { type: 'success' }
-      );
+      if (prepared.length && privacy.allow_ai_matching) {
+        updatePetEmbeddingsBackground({ petId: data.id, ownerId: user.id, files: prepared });
+      }
 
-      setCreatedInfo({ name: data.name, license_no: data.license_no, code: qrRow?.code });
+      toast(`${data.name} registered! License ${data.license_no}`, { type: 'success' });
+
+      setCreatedInfo({ name: data.name, license_no: data.license_no, code: data.qr_code });
       setF({
         name: '', species: 'Dog', breed: '', age: '', gender: '', color: '', weight: '',
         marks: '', microchip: '', medical_info: '', vaccination_info: '', owner_contact: '', registered_location: 'Bengaluru',
@@ -177,7 +137,7 @@ export function AddPetSection({ petCount = 0, onCreated }) {
       setAngleFiles({});
       onCreated?.();
     } catch (x) {
-      setErr(x.message);
+      setErr(x.message || 'Could not register pet in Supabase.');
     } finally {
       setBusy('');
     }
@@ -409,16 +369,17 @@ export function PetPhotosSection({ pets, reload }) {
     setBusy(true);
     setMsg('');
     try {
+      assertSupabaseConfigured();
       const prepared = await compressImage(file);
-      const ai = await tryAnalyzePets([prepared], pet.species);
       const [url] = await uploadPhotos([prepared], user.id, 'pets');
       await addPetPhotosBatch({
         petId: pet.id,
         ownerId: user.id,
-        items: [{ angle, photo_url: url, embedding: ai.embedding, is_public: true, ai_accessible: true }],
+        items: [{ angle, photo_url: url, is_public: true, ai_accessible: true }],
         replaceAngle,
       });
-      setMsg(ai.skipped ? 'Photo uploaded to Supabase.' : 'Photo verified, uploaded, and indexed for AI matching.');
+      updatePetEmbeddingsBackground({ petId: pet.id, ownerId: user.id, files: [prepared] });
+      setMsg('Photo uploaded and saved to Supabase.');
       reload();
     } catch (x) {
       setMsg(x.message);

@@ -14,8 +14,9 @@ import {
 import { useAuth } from '../lib/auth';
 import { Field, PhotoInput } from '../components/Common';
 import { MapPicker } from '../components/Map';
-import { tryAnalyzePets, analyzeFoundPetAI } from '../lib/ai';
+import { tryGetPhotoEmbedding, analyzeFoundPetAI } from '../lib/ai';
 import {
+  assertSupabaseConfigured,
   lookupPetByCodePublic,
   lookupQrPublic,
   submitFoundPetReportFull,
@@ -202,14 +203,14 @@ export default function FoundPetReport({ defaultTab = null, embedded = false }) 
     if (!files.length) return setErr('Please click a live photo or upload at least one clear photo of the found pet.');
 
     try {
-      setAiProgress(20);
-      setBusyMsg('Verifying pet photo & generating visual match data…');
+      assertSupabaseConfigured();
+      setAiProgress(25);
+      setBusyMsg('Compressing & uploading found-pet photos to Supabase…');
       const prepared = await Promise.all(files.map((x) => compressImage(x)));
-      const clipRes = await tryAnalyzePets(prepared, f.species);
-
-      setAiProgress(50);
-      setBusyMsg('Uploading found-pet photos to Supabase…');
-      const photoUrls = await uploadPhotos(prepared, user.id, 'found-pet-reports');
+      const [photoUrls, clipRes] = await Promise.all([
+        uploadPhotos(prepared, user.id, 'found-pet-reports'),
+        tryGetPhotoEmbedding(prepared, 6000),
+      ]);
 
       setAiProgress(75);
       setBusyMsg('Matching against missing pets in Supabase…');
@@ -238,8 +239,8 @@ export default function FoundPetReport({ defaultTab = null, embedded = false }) 
         finderPhone: f.finder_phone,
         photoUrls,
         aiAnalysis,
-        embedding: clipRes.embedding,
-        embeddingModel: clipRes.embedding_model || 'clip-vit-base-patch32',
+        embedding: clipRes?.embedding || null,
+        embeddingModel: clipRes?.embedding_model || 'clip-vit-base-patch32',
       });
 
       setAiProgress(100);
