@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { configured, supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
-import { Field } from '../components/Common';
+import { Field, PasswordInput } from '../components/Common';
 
 const normalizePhone = (value) => value.replace(/[\s()-]/g, '').trim();
 const VALID_PHONE = /^\+?\d{10,15}$/;
@@ -108,7 +108,7 @@ export default function Login({ initialMode = 'login' }) {
           </div>
         </>}
         <Field label="Email"><input type="email" className="input" required autoComplete="email" value={f.email} onChange={set('email')} /></Field>
-        <Field label="Password" hint={mode === 'signup' ? 'At least 8 characters.' : undefined}><input type="password" minLength={mode === 'signup' ? 8 : 6} className="input" required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} /></Field>
+        <Field label="Password" hint={mode === 'signup' ? 'At least 8 characters.' : undefined}><PasswordInput minLength={mode === 'signup' ? 8 : 6} required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} /></Field>
         {msg && <p className="rounded-2xl bg-sand p-3 text-sm">{msg}</p>}
         {unconfirmed && <button type="button" onClick={resend} className="btn-ghost w-full">Resend verification e-mail</button>}
         <button className="btn-primary w-full" disabled={busy || !configured}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button>

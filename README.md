@@ -1,100 +1,107 @@
 # PetNova
 
-**Every Paw Deserves to Find Its Way Home.**
-Pet finding, identification, recovery and rescue platform. Launch market: Bengaluru, then India.
+**Every Paw Deserves to Find Its Way Home.**  
+Pet registration, QR identification, lost/found reporting, community recovery feed, AI visual matching, and rescue coordination. Launch market: Bengaluru, then India.
 
-## What's in the box
-Frontend and backend are separate, so you can fix either one on its own.
+Live branch preview: <https://ai-updates.petnova-civic-ai-p.pages.dev/>  
+Repository: <https://github.com/Praveens777/PETNOVA> (branch `ai_updates`)
 
-| Folder | What it is |
+---
+
+## Project structure
+
+| Path | Purpose |
 |---|---|
-| `frontend/` | The website: React 18 + Vite + Tailwind, installable on phones (PWA). Pages are in `frontend/src/pages`, shared pieces in `frontend/src/components`, logic in `frontend/src/lib` |
-| `backend/supabase/schema.sql` | Database: tables, Row Level Security, license numbers, matching and alert functions, storage |
-| `backend/supabase/hardening.sql` | Security add-on: QR-tag spam limits, rate limits, tighter public permissions. Run after `schema.sql` |
-| `backend/supabase/seed.sql` | Optional demo rows (badged "Demo", excluded from statistics) |
-| `backend/supabase/functions/send-push` | Edge Function that delivers push alerts to phones |
-| `backend/ai-service/` | Optional Python/FastAPI service that generates 512-d CLIP image embeddings for lost/found matching |
+| `frontend/` | React 18 + Vite + Tailwind CSS PWA (`src/pages`, `src/components`, `src/lib`, `src/styles`) |
+| `backend/supabase/schema.sql` | Core PostgreSQL + `pgvector` schema, license generator, matching RPCs, RLS policies, and `pet-photos` storage bucket |
+| `backend/supabase/hardening.sql` | Rate limits, QR scan spam protection, model-versioned embeddings, and least-privilege `anon` column grants |
+| `backend/supabase/migrations/002_migrate_petnova_features.sql` | Multi-angle pet photos, per-pet privacy controls, atomic `register_pet_full` RPC, QR rotation, confirmation-gated community posts, `found_pet_reports`, and recovery audit logs |
+| `backend/supabase/seed.sql` | Optional demo records (`is_demo = true`, excluded from live platform stats) |
+| `backend/supabase/functions/send-push` | Supabase Edge Function for Web Push phone/browser notifications |
+| `backend/ai-service/` | Optional self-hosted FastAPI + PyTorch CLIP embedding server (`VITE_AI_URL`) |
 
-## Setup
-### Run your own copy
-Every copy of PetNova needs its own Supabase project, so test data never ends up in someone else's database.
-1. Create a Supabase project. Under *Authentication > Providers > Email*, make sure **Confirm email is ON**. In *SQL Editor*, run `backend/supabase/schema.sql`, then `backend/supabase/hardening.sql`.
-2. Copy `frontend/.env.example` to `frontend/.env`, then set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to that project's URL and public publishable key. Keep `VITE_AI_URL=http://localhost:8000` for local development. Never put a `service_role` or secret key in the frontend or GitHub.
-3. Start the self-hosted AI service as described in [`backend/ai-service/README.md`](backend/ai-service/README.md). It runs CLIP inference on your own machine/server; uploaded photos are not sent to an AI provider.
-4. From `frontend/`, run `npm install` and `npm run dev`.
+---
 
-The AI model files are downloaded from Hugging Face when the service first starts, then inference is performed locally by PetNova. Supabase remains the configured database and photo storage.
+## Features in `ai_updates`
 
-**Admin for a project you own.** Sign up and confirm your e-mail, then in that project's SQL Editor run `update profiles set role = 'admin' where id = '<your auth user id>';`.
+- **Verified Accounts & Auth UX:** Email + password sign-up/sign-in with email verification enforced by `is_verified()` in RLS, password reset flow (`/reset-password`), and password visibility toggle (`PasswordInput`).
+- **Pet Registration & QR Tags:** Up to 5 pets per account (`enforce_pet_account_limit()`), multi-angle photos (`front_view`, `left_side`, `right_side`, `back_view`, `full_body`, `face_closeup`, `distinctive_markings`), per-pet privacy settings, automatic license numbers (`<SPECIES>-<BREED>-<6CHAR>`), and rotatable QR collar tags (`/pet/identify/:token`, `/q/:code`).
+- **Confirmation-Gated Missing Pet Posts & Community Feed:** Owners preview and confirm missing-pet drafts before publishing to `/feed`, with likes, comments, saves, shares, abuse reporting, and reunion status tracking.
+- **Found Pet Reporting & AI Matching:** Scan a QR tag (`/scan`), search by License / Pet ID, or capture/upload photos (`/found-pet`, `/match`) using 512-d CLIP embeddings (`@xenova/transformers` in-browser by default, or optional self-hosted `backend/ai-service/`). Matches require manual owner review (`verify_ai_match`).
+- **Rescue, Sightings, Emergencies & Admin:** Sightings map, verified rescue org directory (`/rescue`), emergency reporting (`/emergency`), success stories (`/stories`), and admin moderation/calibration dashboard (`/admin`).
 
-If the schema was already run before its table grants were added, do not rerun the full schema; run these grants in the Supabase SQL Editor, then run `backend/supabase/hardening.sql`. Row-level security policies still control which rows and actions are allowed:
+---
 
-```sql
-grant select on all tables in schema public to anon;
-grant select, insert, update, delete on all tables in schema public to authenticated;
-```
+## Setup (Supabase + Local Frontend)
 
-Keep email confirmation enabled and the schema's row-level security policies in place. Add each deployed site's allowed redirect URL under Supabase *Authentication > URL Configuration*.
+### 1. Database setup (Supabase)
+1. Create a Supabase project (with `pgvector` support) and enable **Authentication > Providers > Email > Confirm email**.
+2. Open the Supabase **SQL Editor** and run these three scripts **in order**:
+   1. `backend/supabase/schema.sql`
+   2. `backend/supabase/hardening.sql`
+   3. `backend/supabase/migrations/002_migrate_petnova_features.sql`
+3. Under **Authentication > URL Configuration**, set **Site URL** to `https://ai-updates.petnova-civic-ai-p.pages.dev/` and add `https://ai-updates.petnova-civic-ai-p.pages.dev/**` (plus `http://localhost:5173/**` for local dev) to **Redirect URLs**.
+4. To grant admin access after confirming your account email:
+   ```sql
+   update public.profiles set role = 'admin' where id = '<YOUR_AUTH_USER_ID>';
+   ```
 
-For an existing project, do not rerun `schema.sql`; run the current `backend/supabase/hardening.sql` in the SQL Editor. The script adds rate limits, QR spam protection, model-version fields, and direct pet registration permissions without changing existing pet/report details or Supabase Auth. Do not enable Supabase CAPTCHA until the frontend sends CAPTCHA tokens.
+### 2. Local frontend setup
+1. Copy `frontend/.env.example` to `frontend/.env` (never commit `frontend/.env`):
+   - `VITE_SUPABASE_URL` — your Supabase Project URL
+   - `VITE_SUPABASE_ANON_KEY` — your Supabase publishable/anon key (never `service_role`)
+   - `VITE_VAPID_PUBLIC_KEY` — optional Web Push public key
+   - `VITE_AI_URL` — optional self-hosted AI service URL (leave blank to use browser CLIP AI)
+2. Install dependencies and start the dev server:
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
 
-### GitHub and configuration safety
-* Upload the source folders, SQL schema, public assets, lockfile, README, `.gitignore`, and `frontend/.env.example`.
-* Do not upload `frontend/.env`, `node_modules/`, `dist/`, Python virtual environments, or any service-role, webhook, or VAPID private key. `.gitignore` excludes local environment files and generated dependencies/build output.
-* The Supabase URL and publishable key are public browser configuration (they ship inside the built website), but they should point at your own project and are kept out of the repository. Never replace the publishable key with a `service_role` key.
+### 3. Cloudflare Pages deployment (`ai_updates`)
+1. Connect `Praveens777/PETNOVA` to Cloudflare Pages:
+   - **Root directory:** `frontend`
+   - **Build command:** `npm run build`
+   - **Build output directory:** `dist`
+2. In Cloudflare Pages **Settings > Environment variables** (for the `ai_updates` Preview branch), set:
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+   - Optional: `VITE_VAPID_PUBLIC_KEY`, `VITE_AI_URL`
+3. Never place `SUPABASE_SERVICE_ROLE_KEY`, `VAPID_PRIVATE_KEY`, or `WEBHOOK_SECRET` in frontend env vars or Git.
 
-### Cloudflare Pages deployment
-1. Connect the GitHub repository to Cloudflare Pages and set the root directory to `frontend`, the build command to `npm run build`, and the build output directory to `dist`.
-2. Run the PetNova AI service on a machine/server you control. Configure its Supabase URL, anon key, service-role key, and allowed website origins there. Set `VITE_AI_URL` to that service's HTTPS URL in the Pages build environment. Keep the Supabase service-role key only in the AI service's server-side environment.
-3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` using your own project's public values from Supabase *Project Settings > API*. Never use a service-role key or any other secret in frontend build variables. Deploy the site and make sure the AI service's CORS allowlist includes the deployed site URL.
-4. The current public deployment is <https://petnova-civic-ai-p.pages.dev>. In Supabase *Authentication > URL Configuration*, set the Site URL to your deployed address and add `https://petnova-civic-ai-p.pages.dev/**` to the allowed redirect URLs. Keep local redirect URLs for local testing.
-5. Cloudflare Pages automatically builds and deploys commits pushed to the connected production branch. Add the deployed HTTPS address as a URL-prefix property in Google Search Console and request indexing if desired; Google decides when and whether to show it. A custom domain must be owned and pointed at Cloudflare before it can be used.
+---
 
-After a new account confirms its email, PetNova offers to register a pet and upload photos, with an option to explore without registering one.
+## Optional: Phone Push & Self-Hosted AI
 
-The public Registered Pets directory shows all registered pets with their name, species, optional breed, colour, age, gender, photo, and license number. Owner email/contact details, microchips, and precise location are not shown.
+- **Web Push (`backend/supabase/functions/send-push`):**
+  1. Generate keys: `npx web-push generate-vapid-keys` and set `VITE_VAPID_PUBLIC_KEY` in the frontend env.
+  2. Set Edge Function secrets:
+     ```bash
+     cd backend
+     supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:you@example.com WEBHOOK_SECRET=<random-secret>
+     supabase functions deploy send-push --no-verify-jwt
+     ```
+  3. Add a Database Webhook on `public.notifications` (**Insert**) targeting `send-push` with header `x-webhook-secret`.
+- **Self-Hosted CLIP Service (`backend/ai-service/`):** See [`backend/ai-service/README.md`](backend/ai-service/README.md).
 
-## Rules the platform enforces
-* **Verified accounts.** Sign-up sends a confirmation e-mail. Until it is confirmed the user cannot sign in, and the database itself rejects every write from an unverified account (`is_verified()` in each policy). Use *Forgot password?* on the sign-in page to request a reset link; open it in the same browser to choose a new password.
-* **Up to five pets per account.** The app shows how many you have registered and enforces the limit in both the UI and database.
-* **Fast pet registration.** Users provide a pet name and animal type (with optional breed, colour, age, gender, marks, microchip, and photo) to immediately receive a license number and printable QR collar tag without AI photo blocking.
-* **License number for every pet,** issued automatically and never changed:
+---
 
-  `<species letter>-<BREED>-<6-character unique code>`, e.g. `D-LABRADOR-7K3M9Q`, `C-PERSIAN-4HX2NB`
+## Git & Security Rules
 
-  | D dog | C cat | B bird | O cow | G goat | H horse | R rabbit | S sheep | P pig | X other |
-  |---|---|---|---|---|---|---|---|---|---|
+- **Tracked in Git:** `frontend/src/`, `frontend/public/`, `frontend/index.html`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/.env.example`, `backend/`, `.gitignore`, `LICENSE`, and `README.md`.
+- **Ignored / Never Commit:** `frontend/.env`, `.env.*`, `frontend/dist/`, `frontend/node_modules/`, `.venv/`, `*.pem`, `*.key`, `*.sqlite`, `*.db`, `.supabase/`, and any secret keys (`service_role`, `VAPID_PRIVATE_KEY`, `WEBHOOK_SECRET`).
 
-  Cow uses **O** because **C** belongs to cat. Anyone can look a license up from *Find a Pet*, and it is printed on the QR card and tag page. The code alphabet skips 0, O, 1 and I so it is easy to read aloud.
+---
 
-## How matching and alerts work
-1. A **lost** report is compared with all found reports. A **found** report is compared with all lost reports **and every registered pet**, so an owner is warned even before they report the pet missing. A newly registered pet is also checked against existing found reports.
-2. Matches above the "Possible" threshold create AI-match records and notify both sides.
-3. AI matching does not broadcast no-match reports to the community. Existing location-based nearby alerts remain controlled by each member's alert radius.
-4. Alerts appear in the app instantly (live badge and toast), as phone notifications while the site is open, and, once push is configured, even when it is closed.
+## Known Limits
 
-AI results are **suggestions, not confirmed identities or ownership**. Matching uses 512-dimensional CLIP image embeddings from the self-hosted service or browser CLIP fallback. Embeddings from different model versions are never compared. Thresholds are stored in the `ai_settings` table and editable by admins (*Admin > AI matching*). The defaults (0.88 high, 0.78 possible) are starting points, not measured values: calibrate them with real lost/found photo pairs before relying on them.
+- AI visual matching uses 512-d CLIP embeddings (`ai_settings` default thresholds: `0.88` high, `0.78` possible) and provides suggestions only — always verify identity before handing over a pet.
+- SMS OTP phone verification is not built in; email verification is enforced.
+- Client-side distance filtering evaluates the latest 500 approved/reunited reports of each type.
 
-## Mobile
-* Fully responsive with a bottom navigation bar, a large "+" report button, and phone-friendly forms (photos are shrunk before upload).
-* Registration, pet details, QR tags and alerts all work in the phone browser. On Android Chrome, *Settings > Install PetNova* adds it to the home screen. On iPhone use Share > Add to Home Screen (required by iOS before it allows notifications).
-* **Phone notifications.** Open Settings > "Enable alerts on this device". Out of the box this shows alerts while the site is open or in the background. For alerts when the app is fully closed:
-  1. Generate VAPID keys: `npx web-push generate-vapid-keys`. Put the public key in `VITE_VAPID_PUBLIC_KEY`.
-  2. `cd backend && supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:you@example.com WEBHOOK_SECRET=<random string>`
-  3. `cd backend && supabase functions deploy send-push --no-verify-jwt`
-  4. Dashboard > *Database > Webhooks*: new webhook on table `notifications`, event **Insert**, type *Supabase Edge Functions* (or HTTP) pointing to `send-push`, with header `x-webhook-secret: <the same string>`.
+---
 
-## Privacy
-* Phone numbers live in `report_private` (owner and admin only). Finders contact owners through in-app messages.
-* Report coordinates are rounded to about 110 m by a database trigger. Forms tell users to pick a landmark, not a home.
-* Public pet listings and QR pages expose pet details only (name, animal type, breed, color, age, gender, photo, license, and QR marks). Public lost/found reports expose pet/report details, photos, and approximate location, but not owner IDs, contact details, microchips, embeddings, or free-text descriptions. Public sighting cards expose only the photo, time, and approximate map location.
-* Notification helper functions cannot be called from the browser (spam protection).
+## License
 
-## Known limits (please read)
-* The frontend production build and browser import of the photo AI library have been verified. Full account creation, pet registration, and lost/found matching still need end-to-end verification against the live Supabase project.
-* **AI accuracy is unmeasured.** CLIP can misclassify photos and is not a pet re-identification model; telling similar-looking animals apart or recognizing the same pet from another angle is unreliable. Treat matches as leads. Have admins moderate reports.
-* Phone verification by SMS OTP is not included (needs an SMS provider). E-mail verification is enforced.
-* WhatsApp uses the standard click-to-share link. Automated WhatsApp Business messages need a Meta business account.
-* The AI service downloads its model files on first startup and needs sufficient RAM/storage to run CLIP locally. User photos are processed by your configured AI service, not sent to an external AI inference provider.
-* Reports are published immediately and moderated afterwards by admins.
-* Distance filtering in search runs in the browser over the latest 500 reports of each type.
+Licensed under the [MIT License](LICENSE) — Copyright (c) 2026 Praveen s (`Praveens777`).

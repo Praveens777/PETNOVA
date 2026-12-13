@@ -3,6 +3,14 @@
 **/.env.*
 !**/.env.example
 
+# Private keys, certificates, and local database/CLI state
+**/*.pem
+**/*.key
+**/*.p12
+**/*.sqlite
+**/*.db
+**/.supabase/
+
 # JavaScript dependencies and generated output
 **/node_modules/
 **/dist/

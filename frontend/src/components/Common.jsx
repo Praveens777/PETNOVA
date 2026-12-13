@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MapPin, Clock, Share2, FlaskConical, Camera, Upload, X } from 'lucide-react';
+import { MapPin, Clock, Share2, FlaskConical, Camera, Upload, X, Eye, EyeOff } from 'lucide-react';
 import { fmtDay, placeholderImg, reportUrl, whatsappLink } from '../lib/util';
 import CameraModal from './CameraModal';
 
@@ -154,6 +154,28 @@ export function PhotoInput({ files, setFiles, max = 5, required, label }) {
         onCapture={(file) => addFiles([file])}
         title="Click Live Pet Photo"
       />
+    </div>
+  );
+}
+
+export function PasswordInput({ className = '', ...props }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative">
+      <input
+        {...props}
+        type={visible ? 'text' : 'password'}
+        className={`input pr-11 ${className}`.trim()}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+        aria-pressed={visible}
+        className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-cocoa-soft transition hover:text-nova focus:outline-none focus:ring-2 focus:ring-nova/30"
+      >
+        {visible ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+      </button>
     </div>
   );
 }

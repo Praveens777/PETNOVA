@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
-import { Field } from '../components/Common';
+import { Field, PasswordInput } from '../components/Common';
 
 export default function ResetPassword() {
   const { passwordRecovery, finishPasswordRecovery } = useAuth();
@@ -41,8 +41,8 @@ export default function ResetPassword() {
   return <div className="mx-auto max-w-md px-4 py-16">
     <form onSubmit={submit} className="card space-y-4">
       <h1 className="text-3xl font-extrabold">Choose a new password</h1>
-      <Field label="New password"><input type="password" minLength={8} autoComplete="new-password" required className="input" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-      <Field label="Confirm new password"><input type="password" minLength={8} autoComplete="new-password" required className="input" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
+      <Field label="New password"><PasswordInput minLength={8} autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+      <Field label="Confirm new password"><PasswordInput minLength={8} autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
       {msg && <p role="alert" className="rounded-2xl bg-sand p-3 text-sm">{msg}</p>}
       <button className="btn-primary w-full" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
     </form>
