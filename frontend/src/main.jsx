@@ -28,6 +28,8 @@ import Admin from './pages/Admin';
 import Welcome from './pages/Welcome';
 import CommunityFeed from './pages/CommunityFeed';
 import FoundPetReport from './pages/FoundPetReport';
+import IdentifyPet from './pages/IdentifyPet';
+import CampaignRedirect from './pages/CampaignRedirect';
 
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 
@@ -57,6 +59,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                 <Route path="/stories" element={<Stories />} />
                 <Route path="/care" element={<Care />} />
                 <Route path="/feed" element={<CommunityFeed />} />
+                <Route path="/identify" element={<IdentifyPet />} />
+                <Route path="/c/:slug" element={<CampaignRedirect />} />
                 <Route path="/scan" element={<FoundPetReport defaultTab="qr" />} />
                 <Route path="/found-pet" element={<FoundPetReport defaultTab="found_form" />} />
                 <Route path="/q/:code" element={<QrPublic />} />

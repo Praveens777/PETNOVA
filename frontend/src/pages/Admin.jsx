@@ -3,9 +3,11 @@ import { Link } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid } from 'recharts';
 import { supabase } from '../lib/supabase';
 import { Spinner, Empty } from '../components/Common';
+import SocialMediaManager from '../components/admin/SocialMediaManager';
+import { adminApproveAndPostStory } from '../lib/socialCampaignApi';
 import { fmtDate, fmtDay } from '../lib/util';
 
-const TABS = ['Overview', 'Reports', 'Users', 'Rescue orgs', 'Emergencies', 'Stories', 'AI matching', 'Moderation & Audits'];
+const TABS = ['Overview', 'Reports', 'Users', 'Rescue orgs', 'Emergencies', 'Stories', 'Social Media Campaigns', 'AI matching', 'Moderation & Audits'];
 const COLORS = ['#F97316', '#E8A317', '#3E2723', '#16A34A', '#2563EB'];
 
 export default function Admin() {
@@ -14,7 +16,7 @@ export default function Admin() {
     <div className="mx-auto max-w-6xl px-4 py-12">
       <h1 className="text-4xl font-extrabold">Admin Dashboard</h1>
       <div className="my-6 flex flex-wrap gap-2">{TABS.map((t) => <button key={t} onClick={() => setTab(t)} className={`rounded-full px-4 py-2 text-sm font-bold ${tab === t ? 'bg-nova text-white' : 'bg-white'}`}>{t}</button>)}</div>
-      {{ Overview: <Overview />, Reports: <Reports />, Users: <Users />, 'Rescue orgs': <Orgs />, Emergencies: <Emergencies />, Stories: <Stories />, 'AI matching': <AiMatching />, 'Moderation & Audits': <ModerationAndAudits /> }[tab]}
+      {{ Overview: <Overview />, Reports: <Reports />, Users: <Users />, 'Rescue orgs': <Orgs />, Emergencies: <Emergencies />, Stories: <Stories />, 'Social Media Campaigns': <SocialMediaManager />, 'AI matching': <AiMatching />, 'Moderation & Audits': <ModerationAndAudits /> }[tab]}
     </div>
   );
 }
@@ -97,8 +99,16 @@ function Emergencies() {
 function Stories() {
   const [rows, reload] = useQuery(() => supabase.from('reunion_stories').select('*').order('created_at', { ascending: false }));
   const set = async (id, status) => { await supabase.from('reunion_stories').update({ status }).eq('id', id); reload(); };
+  const approveAndPost = async (id) => {
+    try {
+      await adminApproveAndPostStory(id);
+      reload();
+    } catch (e) {
+      alert(e?.message || 'Could not approve and post story');
+    }
+  };
   return !rows ? <Spinner /> : rows.length === 0 ? <Empty>No stories submitted.</Empty> : <div className="space-y-3">{rows.map((s) => (
-    <div key={s.id} className="card !p-4"><p className="font-extrabold">{s.pet_name} <span className="badge bg-sand">{s.status}</span></p><p className="text-sm">{s.story}</p><div className="space-x-3 pt-1 text-sm font-bold"><button className="text-green-700" onClick={() => set(s.id, 'approved')}>Approve</button><button className="text-red-600" onClick={() => set(s.id, 'rejected')}>Reject</button></div></div>))}</div>;
+    <div key={s.id} className="card !p-4"><p className="font-extrabold">{s.pet_name} <span className="badge bg-sand">{s.status}</span>{s.posted_to_instagram && <span className="badge bg-pink-100 text-pink-800 ml-1">Instagram Posted</span>}</p><p className="text-sm">{s.story}</p>{s.feedback_rating && <p className="text-xs text-slate-600 mt-1">Rating: {s.feedback_rating}/5 {s.feedback_comment ? `· ${s.feedback_comment}` : ''}</p>}<div className="space-x-3 pt-1 text-sm font-bold"><button className="text-green-700" onClick={() => set(s.id, 'approved')}>Approve</button><button className="text-pink-700" onClick={() => approveAndPost(s.id)}>Approve & Post to @petnovasprp</button><button className="text-red-600" onClick={() => set(s.id, 'rejected')}>Reject</button></div></div>))}</div>;
 }
 
 /** Calibrate the similarity cut-offs without redeploying. Raise them if matches are noisy, lower them if real matches are missed. */

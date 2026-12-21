@@ -321,7 +321,29 @@ export async function createMissingDraft({
     })
     .select()
     .single();
-  if (error) throw error;
+  if (error) {
+    if (isMigrationRequiredError(error)) {
+      return {
+        id: null,
+        _fallback_core: true,
+        pet_id: pet.id,
+        owner_id: ownerId,
+        last_seen_location: lastSeenLocation,
+        city: city || 'Bengaluru',
+        lat: lat ?? null,
+        lng: lng ?? null,
+        last_seen_at: lastSeenAt,
+        description: description || null,
+        contact_preference: contactPreference || 'in_app_message',
+        additional_info: additionalInfo || null,
+        photo_urls: photoUrls,
+        ai_generated_post: aiGeneratedPost || null,
+        status: 'pending_confirmation',
+        confirmed_by_owner: false,
+      };
+    }
+    throw error;
+  }
   return data;
 }
 
@@ -338,34 +360,40 @@ export async function confirmAndPublishMissingPost({
   qrCode,
   contactName,
   contactPhone,
+  allowSocialPromotion = true,
+  shareContactInCampaigns = false,
 }) {
   const embedding = pet.embedding || null;
-  const { data: lostRow, error: lostErr } = await supabase
+  const baseLost = {
+    owner_id: ownerId,
+    pet_id: pet.id,
+    pet_name: pet.name,
+    species: pet.species,
+    breed: pet.breed || null,
+    age: pet.age || null,
+    gender: pet.gender || null,
+    color: pet.color || null,
+    marks: pet.marks || null,
+    microchip: pet.microchip || null,
+    last_seen: draft.last_seen_at,
+    city: draft.city || 'Bengaluru',
+    locality: draft.last_seen_location,
+    lat: draft.lat ?? null,
+    lng: draft.lng ?? null,
+    photos: photoUrls,
+    description: caption,
+    embedding,
+    embedding_model: pet.embedding_model || 'clip-vit-base-patch32',
+    status: 'approved',
+  };
+  let { data: lostRow, error: lostErr } = await supabase
     .from('lost_reports')
-    .insert({
-      owner_id: ownerId,
-      pet_id: pet.id,
-      pet_name: pet.name,
-      species: pet.species,
-      breed: pet.breed || null,
-      age: pet.age || null,
-      gender: pet.gender || null,
-      color: pet.color || null,
-      marks: pet.marks || null,
-      microchip: pet.microchip || null,
-      last_seen: draft.last_seen_at,
-      city: draft.city || 'Bengaluru',
-      locality: draft.last_seen_location,
-      lat: draft.lat ?? null,
-      lng: draft.lng ?? null,
-      photos: photoUrls,
-      description: caption,
-      embedding,
-      embedding_model: pet.embedding_model || 'clip-vit-base-patch32',
-      status: 'approved',
-    })
+    .insert({ ...baseLost, allow_social_promotion: Boolean(allowSocialPromotion), share_contact_in_campaigns: Boolean(shareContactInCampaigns) })
     .select()
     .single();
+  if (lostErr && isMigrationRequiredError(lostErr)) {
+    ({ data: lostRow, error: lostErr } = await supabase.from('lost_reports').insert(baseLost).select().single());
+  }
   if (lostErr) throw lostErr;
 
   if (contactName || contactPhone) {
@@ -380,23 +408,28 @@ export async function confirmAndPublishMissingPost({
 
   await supabase.rpc('process_lost_report', { lid: lostRow.id }).then(() => {}, () => {});
 
-  await supabase.from('pets').update({ status: 'missing' }).eq('id', pet.id).eq('owner_id', ownerId);
-  await supabase
-    .from('missing_pet_reports')
-    .update({
-      lost_report_id: lostRow.id,
-      photo_urls: photoUrls,
-      status: 'published',
-      confirmed_by_owner: true,
-      confirmed_at: new Date().toISOString(),
-    })
-    .eq('id', draft.id)
-    .eq('owner_id', ownerId);
+  const { error: petStatusErr } = await supabase.from('pets').update({ status: 'missing' }).eq('id', pet.id).eq('owner_id', ownerId);
+  if (petStatusErr && !isMigrationRequiredError(petStatusErr)) throw petStatusErr;
+
+  if (draft?.id && !draft?._fallback_core) {
+    const { error: repUpdErr } = await supabase
+      .from('missing_pet_reports')
+      .update({
+        lost_report_id: lostRow.id,
+        photo_urls: photoUrls,
+        status: 'published',
+        confirmed_by_owner: true,
+        confirmed_at: new Date().toISOString(),
+      })
+      .eq('id', draft.id)
+      .eq('owner_id', ownerId);
+    if (repUpdErr && !isMigrationRequiredError(repUpdErr)) throw repUpdErr;
+  }
 
   const { data: postRow, error: postErr } = await supabase
     .from('missing_pet_posts')
     .insert({
-      missing_report_id: draft.id,
+      missing_report_id: draft?.id || null,
       lost_report_id: lostRow.id,
       pet_id: pet.id,
       owner_id: ownerId,
@@ -419,7 +452,12 @@ export async function confirmAndPublishMissingPost({
     })
     .select()
     .single();
-  if (postErr) throw postErr;
+  if (postErr) {
+    if (isMigrationRequiredError(postErr)) {
+      return { post: null, lost_report: lostRow, fallback_core: true };
+    }
+    throw postErr;
+  }
 
   return { post: postRow, lost_report: lostRow };
 }
@@ -444,7 +482,81 @@ export async function fetchCommunityFeed({ page = 1, limit = 8, search = '', spe
   q = q.order('published_at', { ascending: false }).range(from, to);
 
   const { data, error, count } = await q;
-  if (error) throw error;
+  if (error) {
+    if (!isMigrationRequiredError(error)) throw error;
+
+    // Fallback to core lost_reports table when Migration 002 is not yet applied
+    const lostCols = userId
+      ? '*'
+      : 'id,report_code,pet_id,pet_name,species,breed,age,gender,color,marks,collar,last_seen,city,locality,landmark,lat,lng,photos,status,is_demo,created_at';
+    let lq = supabase.from('lost_reports').select(lostCols, { count: 'exact' });
+    if (status === 'missing') lq = lq.eq('status', 'approved');
+    else if (status === 'reunited') lq = lq.eq('status', 'reunited');
+    else lq = lq.in('status', ['approved', 'reunited']);
+    if (species && species !== 'All') lq = lq.eq('species', species);
+    if (mineOwnerId) lq = lq.eq('owner_id', mineOwnerId);
+    lq = lq.order('created_at', { ascending: false }).range(from, to);
+
+    const lRes = await lq;
+    if (lRes.error) throw lRes.error;
+
+    const sLowFb = search.trim().toLowerCase();
+    const locLowFb = location.trim().toLowerCase();
+    let fbRows = lRes.data || [];
+    if (sLowFb) {
+      fbRows = fbRows.filter((r) =>
+        `${r.pet_name || ''} ${r.breed || ''} ${r.report_code || ''} ${r.description || ''} ${r.locality || ''}`
+          .toLowerCase()
+          .includes(sLowFb)
+      );
+    }
+    if (locLowFb) {
+      fbRows = fbRows.filter((r) => `${r.city || ''} ${r.locality || ''}`.toLowerCase().includes(locLowFb));
+    }
+
+    const fbPosts = fbRows.map((r) => ({
+      id: r.id,
+      lost_report_id: r.id,
+      pet_id: r.pet_id,
+      owner_id: r.owner_id,
+      license_no: r.report_code || null,
+      pet_name: r.pet_name || r.species,
+      species: r.species,
+      breed: r.breed,
+      missing_location: r.locality || r.city,
+      city: r.city,
+      lat: r.lat,
+      lng: r.lng,
+      title: `MISSING ${String(r.species || 'PET').toUpperCase()}: ${r.pet_name || r.species}`,
+      caption: r.description || '',
+      hashtags: null,
+      photo_urls: r.photos || [],
+      photos: r.photos || [],
+      qr_code: null,
+      status: r.status === 'reunited' ? 'reunited' : 'missing',
+      likes_count: 0,
+      comments_count: 0,
+      shares_count: 0,
+      published_at: r.created_at,
+      distance_km: origin && r.lat != null && r.lng != null ? haversine(origin[0], origin[1], r.lat, r.lng) : null,
+      liked_by_me: false,
+      saved_by_me: false,
+      is_owner: Boolean(userId && r.owner_id && userId === r.owner_id),
+      qr_identify_path: `/pets/lost/${r.id}`,
+      _fallback_core: true,
+    }));
+
+    if (sort === 'nearby' && origin) {
+      fbPosts.sort((a, b) => (a.distance_km ?? 9999) - (b.distance_km ?? 9999));
+    }
+
+    return {
+      posts: fbPosts,
+      total: lRes.count || fbPosts.length,
+      has_more: from + (lRes.data?.length || 0) < (lRes.count || 0),
+      fallback_core: true,
+    };
+  }
 
   let rows = data || [];
   const sLow = search.trim().toLowerCase();
@@ -493,6 +605,19 @@ export async function fetchCommunityFeed({ page = 1, limit = 8, search = '', spe
   };
 }
 
+export async function ensureUserProfile() {
+  const { data, error } = await supabase.rpc('ensure_profile');
+  if (error) {
+    if (isMigrationRequiredError(error)) {
+      throw new Error(
+        'Your user profile row is missing in the database. Run backend/supabase/migrations/004_ensure_profile_rpc.sql in your Supabase SQL Editor once to backfill your profile.'
+      );
+    }
+    throw error;
+  }
+  return data;
+}
+
 // ============ FOUND PET SUBMISSION & AI MATCHING ============
 export async function submitFoundPetReportFull({
   finderId,
@@ -514,29 +639,37 @@ export async function submitFoundPetReportFull({
   aiAnalysis,
   embedding,
   embeddingModel = 'clip-vit-base-patch32',
+  cameraMatches = null,
 }) {
-  const { data: legacyFound, error: lfErr } = await supabase
-    .from('found_reports')
-    .insert({
-      owner_id: finderId,
-      species,
-      breed: breedGuess || null,
-      color: colorDescription || null,
-      condition: 'Found',
-      has_pet: true,
-      found_at: foundAt,
-      city: city || 'Bengaluru',
-      locality: foundLocation,
-      lat: lat ?? null,
-      lng: lng ?? null,
-      photos: photoUrls,
-      description: description || null,
-      embedding: embedding ? toVector(embedding) : null,
-      embedding_model: embeddingModel,
-      status: 'approved',
-    })
-    .select()
-    .single();
+  const insertLegacyFound = () =>
+    supabase
+      .from('found_reports')
+      .insert({
+        owner_id: finderId,
+        species,
+        breed: breedGuess || null,
+        color: colorDescription || null,
+        condition: 'Found',
+        has_pet: true,
+        found_at: foundAt,
+        city: city || 'Bengaluru',
+        locality: foundLocation,
+        lat: lat ?? null,
+        lng: lng ?? null,
+        photos: photoUrls,
+        description: description || null,
+        embedding: embedding ? toVector(embedding) : null,
+        embedding_model: embeddingModel,
+        status: 'approved',
+      })
+      .select()
+      .single();
+
+  let { data: legacyFound, error: lfErr } = await insertLegacyFound();
+  if (lfErr && /found_reports_owner_id_fkey|foreign key/i.test(String(lfErr.message || lfErr.details || ''))) {
+    await ensureUserProfile();
+    ({ data: legacyFound, error: lfErr } = await insertLegacyFound());
+  }
   if (lfErr) throw lfErr;
 
   await supabase.from('report_private').insert({
@@ -573,15 +706,40 @@ export async function submitFoundPetReportFull({
     })
     .select()
     .single();
-  if (fpErr) throw fpErr;
+  if (fpErr) {
+    if (isMigrationRequiredError(fpErr)) {
+      await supabase.rpc('process_found_report', { fid: legacyFound.id }).then(() => {}, () => {});
+      return {
+        found_pet_report: null,
+        found_report: legacyFound,
+        matches: [],
+        camera_result: null,
+        fallback_core: true,
+      };
+    }
+    throw fpErr;
+  }
 
-  await supabase.rpc('process_found_report', { fid: legacyFound.id }).then(() => {}, () => {});
-  const { data: matchData } = await supabase.rpc('match_found_pet_report', { fpid: fpRow.id });
+  let matches = [];
+  let cameraResult = null;
+  if (submissionMethod === 'camera_capture') {
+    const { data, error: camErr } = await supabase.rpc('process_camera_found_report', {
+      fpid: fpRow.id,
+      candidates: cameraMatches || [],
+    });
+    if (camErr && !isMigrationRequiredError(camErr)) throw camErr;
+    cameraResult = data || null;
+  } else {
+    await supabase.rpc('process_found_report', { fid: legacyFound.id }).then(() => {}, () => {});
+    const { data: matchData } = await supabase.rpc('match_found_pet_report', { fpid: fpRow.id });
+    matches = matchData?.matches || [];
+  }
 
   return {
     found_pet_report: fpRow,
     found_report: legacyFound,
-    matches: matchData?.matches || [],
+    matches,
+    camera_result: cameraResult,
   };
 }
 
@@ -614,6 +772,55 @@ export async function markPostReunitedFull(post) {
     recovery_method: 'direct_owner',
     notes: 'Owner confirmed pet reunited',
   });
+}
+
+// ============ CAMERA AI MATCHES & PRIVACY-SAFE OWNER ALERTS ============
+export async function listOwnerCameraMatches(ownerId) {
+  const { data: owned } = await supabase.from('pets').select('id').eq('owner_id', ownerId);
+  const petIds = (owned || []).map((p) => p.id);
+  if (!petIds.length) return [];
+  const { data, error } = await supabase
+    .from('ai_matches')
+    .select('*, pet:pets(name,photo_url,species,breed,license_no), found_pet_report:found_pet_reports(id,report_code,photo_urls,found_location,city,found_at,status,species,breed_guess,description,finder_id)')
+    .in('pet_id', petIds)
+    .eq('match_source', 'camera_capture')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  const { data: notifs } = await supabase
+    .from('notifications')
+    .select('id,read,delivery_status,link,created_at')
+    .eq('user_id', ownerId)
+    .eq('type', 'camera_found_match');
+  const notifByReport = new Map();
+  for (const n of notifs || []) {
+    const reportId = n.link?.split('report=')[1];
+    if (reportId && (!notifByReport.has(reportId) || n.created_at > notifByReport.get(reportId).created_at)) {
+      notifByReport.set(reportId, n);
+    }
+  }
+  return (data || []).map((m) => ({
+    ...m,
+    notification: m.found_pet_report ? notifByReport.get(m.found_pet_report.id) || null : null,
+  }));
+}
+
+export async function sendMessageToUser({ fromUser, toUser, kind, reportId, body }) {
+  if (!toUser) throw new Error('The finder has not shared a contact channel yet.');
+  const { data, error } = await supabase.from('messages').insert({
+    from_user: fromUser,
+    to_user: toUser,
+    kind: kind || 'found',
+    report_id: reportId || null,
+    body,
+  }).select().single();
+  if (error) throw error;
+  return data;
+}
+
+export async function markNotificationReadAction(id) {
+  const { data, error } = await supabase.rpc('mark_notification_read', { nid: id });
+  if (error) throw error;
+  return data;
 }
 
 // ============ PRIVACY & DATA RIGHTS ============

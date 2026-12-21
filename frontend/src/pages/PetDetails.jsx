@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../components/Toast';
 import { StatusBadge, ShareButton, Spinner, Empty } from '../components/Common';
+import OneClickInstagram from '../components/OneClickInstagram';
 import { PetMap } from '../components/Map';
 import { copyText, esc, fmtDate, placeholderImg, reportUrl } from '../lib/util';
 
@@ -104,6 +105,7 @@ export default function PetDetails() {
             <button onClick={toggleSave} className="btn-ghost"><Bookmark className={`h-4 w-4 ${saved ? 'fill-nova text-nova' : ''}`} />{saved ? 'Saved' : 'Save'}</button>
             {lost && r.status === 'approved' && <Link to={`/sighting/${id}`} className="btn-ghost"><Eye className="h-4 w-4" />I saw this pet</Link>}
             {mine && r.status === 'approved' && <button onClick={markReunited} className="btn-primary"><PartyPopper className="h-4 w-4" />Mark as reunited</button>}
+            {mine && lost && r.status === 'approved' && <OneClickInstagram report={r} />}
             {mine && r.status === 'reunited' && lost && <Link to={`/stories?new=${id}`} className="btn-primary">Share your story</Link>}
           </div>
         </div>

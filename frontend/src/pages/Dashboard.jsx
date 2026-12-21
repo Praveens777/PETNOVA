@@ -13,13 +13,17 @@ import {
   exportUserPersonalData,
   fetchCommunityFeed,
   isMigrationRequiredError,
+  listOwnerCameraMatches,
   listOwnerPetsFull,
+  markNotificationReadAction,
   rotateQrCodeRpc,
 } from '../lib/petnovaApi';
 import { compressImage, esc, fmtDate, placeholderImg, uploadPhotos } from '../lib/util';
+import OneClickInstagram from '../components/OneClickInstagram';
 import { AddPetSection, MyPetsSection, PetPhotosSection } from '../components/dashboard/PetManager';
 import { MyMissingPostsSection, ReportMissingSection } from '../components/dashboard/MissingReporter';
 import { OwnerAiMatchesSection, OwnerFoundReportsSection } from '../components/dashboard/OwnerMatchesAndFound';
+import { OwnerAiFoundMatchesSection } from '../components/dashboard/OwnerAiFoundMatches';
 import CommunityFeed from './CommunityFeed';
 import FoundPetReport from './FoundPetReport';
 
@@ -33,8 +37,10 @@ const OWNER_TABS = [
   ['report_missing', 'Report Missing Pet'],
   ['missing_posts', 'My Missing Pet Posts'],
   ['found_reports', 'Found Pet Reports'],
+  ['ai_found_matches', 'AI Found Pet Matches'],
   ['matches', 'AI Matches'],
   ['lost', 'Lost Reports'],
+  ['stories', 'Reunion Stories'],
   ['found', 'Found Reports'],
   ['sightings', 'My Sightings'],
   ['notifications', 'Notifications'],
@@ -126,12 +132,14 @@ export default function Dashboard() {
     const matchedFpIds = new Set((matches || []).map((m) => m.found_pet_report_id).filter(Boolean));
     return (data || []).filter((r) => (r.pet_id && myPetIds.has(r.pet_id)) || matchedFpIds.has(r.id));
   }, [pets, matches]);
+  const [cameraMatches, reloadCameraMatches] = useAsync(async () => listOwnerCameraMatches(user.id).catch(() => []), [user.id]);
 
   const reloadAll = () => {
     reloadPets();
     reloadMyPosts();
     reloadMatches();
     reloadOwnerFound();
+    reloadCameraMatches();
   };
 
   const startReportMissing = (pid) => {
@@ -187,8 +195,10 @@ export default function Dashboard() {
             report_missing: <ReportMissingSection pets={pets} preselectedPetId={missingPetId} onPublished={reloadAll} />,
             missing_posts: <MyMissingPostsSection posts={myPosts} reload={reloadAll} onReportNew={() => setTab('report_missing')} />,
             found_reports: <OwnerFoundReportsSection reports={ownerFoundReports} />,
+            ai_found_matches: <OwnerAiFoundMatchesSection matches={cameraMatches} reload={reloadAll} />,
             matches: <OwnerAiMatchesSection matches={matches} reload={reloadAll} />,
             lost: <Reports kind="lost" />,
+            stories: <MyStoriesSection />,
             found: <Reports kind="found" />,
             sightings: <Sightings />,
             notifications: <Notifs />,
@@ -461,12 +471,57 @@ function Reports({ kind }) {
     {!rows ? <Spinner /> : rows.length === 0 ? <Empty>No reports yet.</Empty> : <div className="space-y-4">{rows.map((r) => (
       <div key={r.id}><PetCard kind={kind} r={r} layout="list" />
         <div className="mt-2 flex gap-4 text-sm font-bold"><span>Status: {r.status}</span><button className="text-nova" onClick={() => setEdit(r)}>Edit</button>
-          <button className="text-red-600" onClick={async () => { if (confirm('Delete this report?')) { await supabase.from(table).delete().eq('id', r.id); reload(); } }}>Delete</button></div></div>))}</div>}
+          <button className="text-red-600" onClick={async () => { if (confirm('Delete this report?')) { await supabase.from(table).delete().eq('id', r.id); reload(); } }}>Delete</button></div>
+        {kind === 'lost' && ['approved', 'reunited'].includes(r.status) && (
+          <div className="mt-3">
+            <OneClickInstagram compact report={r} />
+          </div>
+        )}</div>))}</div>}
     {edit && <form onSubmit={save} className="card fixed inset-x-4 top-24 z-50 mx-auto max-w-lg space-y-3 shadow-2xl"><h2 className="font-extrabold">Edit {edit.report_code}</h2>
       <Field label="Identification marks"><input className="input" value={edit.marks || ''} onChange={(e) => setEdit({ ...edit, marks: e.target.value })} /></Field>
       <Field label="Collar"><input className="input" value={edit.collar || ''} onChange={(e) => setEdit({ ...edit, collar: e.target.value })} /></Field>
       <Field label="Description"><textarea rows={3} className="input" value={edit.description || ''} onChange={(e) => setEdit({ ...edit, description: e.target.value })} /></Field>
       <div className="flex gap-3"><button className="btn-primary">Save</button><button type="button" className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button></div></form>}</>;
+}
+
+function MyStoriesSection() {
+  const { user } = useAuth();
+  const [rows, reload] = useRows(() => supabase.from('reunion_stories').select('*').eq('owner_id', user.id).order('created_at', { ascending: false }), [user.id]);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <H>My Reunion Stories</H>
+          <p className="text-sm text-cocoa-soft">Celebrate your pet&apos;s safe return and share it with the PetNova community.</p>
+        </div>
+        <Link to="/stories" className="btn-primary !px-4 !py-2 text-xs">+ Share a success story</Link>
+      </div>
+      {!rows ? <Spinner /> : rows.length === 0 ? <Empty>You have not shared a reunion story yet.</Empty> : (
+        <div className="space-y-4">{rows.map((s) => (
+          <div key={s.id} className="card space-y-3 !p-4">
+            <div className="flex flex-wrap gap-4">
+              {s.photo && <img src={s.photo} alt={s.pet_name || 'Reunited pet'} className="h-24 w-24 rounded-2xl object-cover" />}
+              <div className="min-w-0 flex-1 space-y-1 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-extrabold">{s.pet_name || s.species}</span>
+                  <span className={`badge ${s.status === 'approved' ? 'bg-green-100 text-green-700' : s.status === 'rejected' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>{s.status}</span>
+                  {s.allow_social_promotion && <span className="badge bg-sand">Instagram sharing enabled</span>}
+                </div>
+                <p className="line-clamp-3 text-cocoa-soft">{s.story}</p>
+                {s.instagram_post_id && (
+                  <p className="text-xs font-bold text-green-700">
+                    Posted on @petnovasprp · ID {s.instagram_post_id}
+                    {s.instagram_published_url && <a className="ml-2 underline" target="_blank" rel="noreferrer" href={s.instagram_published_url}>View post</a>}
+                  </p>
+                )}
+              </div>
+            </div>
+            <OneClickInstagram compact story={s} onDone={reload} />
+          </div>
+        ))}</div>
+      )}
+    </div>
+  );
 }
 
 function Sightings() {
@@ -537,9 +592,13 @@ function Notifs() {
   const { unread, refresh } = useNotifications();
   const [rows, reload] = useRows(() => supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(100));
   useEffect(() => { reload(); }, [unread, reload]);
-  const open = async (n) => { await supabase.from('notifications').update({ read: true }).eq('id', n.id); reload(); refresh(); };
+  const open = async (n) => {
+    try { await markNotificationReadAction(n.id); }
+    catch { await supabase.from('notifications').update({ read: true }).eq('id', n.id); }
+    reload(); refresh();
+  };
   return <><H>Notifications</H><button className="mb-4 text-sm font-bold text-nova" onClick={async () => { await supabase.from('notifications').update({ read: true }).eq('user_id', user.id).eq('read', false); reload(); refresh(); }}>Mark all read</button>
-    {!rows ? <Spinner /> : rows.length === 0 ? <Empty>You are all caught up.</Empty> : <div className="space-y-3">{rows.map((n) => <Link key={n.id} to={n.link || '#'} onClick={() => open(n)} className={`card block !p-4 ${n.read ? 'opacity-60' : 'border-l-4 border-nova'}`}><p className="font-extrabold">{n.title}</p><p className="text-sm text-cocoa-soft">{n.body}</p><p className="mt-1 text-xs">{fmtDate(n.created_at)}</p></Link>)}</div>}</>;
+    {!rows ? <Spinner /> : rows.length === 0 ? <Empty>You are all caught up.</Empty> : <div className="space-y-3">{rows.map((n) => <Link key={n.id} to={n.link || '#'} onClick={() => open(n)} className={`card flex gap-3 !p-4 ${n.read ? 'opacity-60' : 'border-l-4 border-nova'}`}>{n.photo_url && <img src={n.photo_url} alt="" className="h-16 w-16 shrink-0 rounded-2xl object-cover" />}<div><p className="font-extrabold">{n.title}</p><p className="text-sm text-cocoa-soft">{n.body}</p><p className="mt-1 text-xs">{fmtDate(n.created_at)}{n.delivery_status ? ` · ${n.delivery_status}` : ''}</p></div></Link>)}</div>}</>;
 }
 
 function Messages() {

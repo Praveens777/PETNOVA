@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { CheckCircle2, Crosshair, Eye, PartyPopper, QrCode, Sparkles } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { Empty, Field, PhotoInput, Spinner } from '../Common';
+import OneClickInstagram from '../OneClickInstagram';
 import { MapPicker } from '../Map';
 import { generateMissingPostAI } from '../../lib/ai';
 import {
@@ -29,6 +30,8 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
     description: '',
     contact_preference: 'in_app_message',
     additional_info: '',
+    allow_social_promotion: true,
+    share_contact_in_campaigns: false,
   });
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -128,6 +131,8 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
         qrCode: preview.qrCode,
         contactName: profile?.full_name,
         contactPhone: profile?.phone,
+        allowSocialPromotion: f.allow_social_promotion,
+        shareContactInCampaigns: f.share_contact_in_campaigns,
       });
       setPublishedInfo(res);
       setPreview(null);
@@ -154,11 +159,31 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
         <div className="flex items-start gap-3 rounded-3xl bg-green-100 p-5 text-green-900">
           <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0" />
           <div className="space-y-1 text-sm">
-            <p className="font-extrabold">Missing-pet post published to the Community Feed!</p>
+            <p className="font-extrabold">
+              {publishedInfo.fallback_core
+                ? 'Missing-pet report published to core Lost Reports, Map & AI Match alerts!'
+                : 'Missing-pet post published to the Community Feed!'}
+            </p>
+            {publishedInfo.fallback_core && (
+              <p className="text-xs text-green-800">
+                Note: Your Supabase database is running core schema v2 without Migration 002, so the report was saved as a Lost Report ({publishedInfo.lost_report?.report_code}). Run <code>backend/supabase/migrations/002_migrate_petnova_features.sql</code> on your own Supabase project for full Instagram-style Community Feed posts.
+              </p>
+            )}
             <div className="flex flex-wrap gap-3 pt-1">
-              <Link to={`/feed?post=${publishedInfo.post.id}`} className="font-bold underline">View in Community Feed →</Link>
-              <Link to={`/pets/lost/${publishedInfo.lost_report.id}`} className="font-bold underline">View Map &amp; Sightings →</Link>
+              {publishedInfo.post?.id ? (
+                <Link to={`/feed?post=${publishedInfo.post.id}`} className="font-bold underline">View in Community Feed →</Link>
+              ) : (
+                <Link to="/feed" className="font-bold underline">View Community Feed →</Link>
+              )}
+              {publishedInfo.lost_report?.id && (
+                <Link to={`/pets/lost/${publishedInfo.lost_report.id}`} className="font-bold underline">View Map &amp; Sightings →</Link>
+              )}
             </div>
+            {publishedInfo.lost_report?.id && (
+              <div className="pt-3">
+                <OneClickInstagram report={publishedInfo.lost_report} />
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -207,6 +232,17 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
             <Field label="Additional information">
               <input className="input" value={f.additional_info} onChange={(e) => setF({ ...f, additional_info: e.target.value })} placeholder="Medical urgency, reward notice…" />
             </Field>
+          </div>
+
+          <div className="space-y-2 rounded-2xl bg-cream p-3 text-xs font-bold">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={f.allow_social_promotion} onChange={(e) => setF({ ...f, allow_social_promotion: e.target.checked })} />
+              Allow PetNova admins to generate AI rescue posters &amp; verified social media alerts
+            </label>
+            <label className="flex items-center gap-2 text-cocoa-soft">
+              <input type="checkbox" checked={f.share_contact_in_campaigns} onChange={(e) => setF({ ...f, share_contact_in_campaigns: e.target.checked })} />
+              Explicitly allow showing my phone number on approved rescue posters (otherwise sightings arrive privately in-app)
+            </label>
           </div>
 
           <div className="space-y-3 rounded-2xl bg-cream p-4">
@@ -303,13 +339,33 @@ export function MyMissingPostsSection({ posts, reload, onReportNew }) {
                 <p className="text-xs text-cocoa-soft">{p.missing_location}, {p.city} · {fmtDate(p.published_at)}</p>
                 <p className="line-clamp-2 text-sm text-cocoa-soft">{p.caption}</p>
                 <div className="flex flex-wrap gap-3 pt-1 text-xs font-bold">
-                  <Link to={`/feed?post=${p.id}`} className="text-nova hover:underline">View in Community Feed</Link>
+                  <Link
+                    to={p._fallback_core && p.lost_report_id ? `/pets/lost/${p.lost_report_id}` : `/feed?post=${p.id}`}
+                    className="text-nova hover:underline"
+                  >
+                    {p._fallback_core ? 'View Report Details' : 'View in Community Feed'}
+                  </Link>
                   {p.status === 'missing' && (
                     <button type="button" onClick={() => markReunited(p)} className="inline-flex items-center gap-1 text-green-700 hover:underline">
                       <PartyPopper className="h-3.5 w-3.5" /> Confirm Reunited
                     </button>
                   )}
                 </div>
+                {p.lost_report_id && p.status !== 'reunited' && (
+                  <div className="mt-3">
+                    <OneClickInstagram
+                      compact
+                      report={{
+                        id: p.lost_report_id,
+                        report_code: p.report_code,
+                        pet_name: p.pet_name || p.title,
+                        species: p.species,
+                        photos: p.photos,
+                        allow_social_promotion: p.allow_social_promotion,
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           ))}
