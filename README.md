@@ -3,7 +3,7 @@
 **Every Paw Deserves to Find Its Way Home.**  
 Pet registration, QR identification, lost/found reporting, community recovery feed, AI visual matching, and rescue coordination. Launch market: Bengaluru, then India.
 
-Live branch preview: <https://ai-updates.petnova-civic-ai-p.pages.dev/>  
+Live branch preview: <https://petnova-the-saver.workers.dev/>  
 Repository: <https://github.com/Praveens777/PETNOVA> (branch `ai_updates`)
 
 ---
@@ -40,7 +40,7 @@ Repository: <https://github.com/Praveens777/PETNOVA> (branch `ai_updates`)
    1. `backend/supabase/schema.sql`
    2. `backend/supabase/hardening.sql`
    3. `backend/supabase/migrations/002_migrate_petnova_features.sql`
-3. Under **Authentication > URL Configuration**, set **Site URL** to `https://ai-updates.petnova-civic-ai-p.pages.dev/` and add `https://ai-updates.petnova-civic-ai-p.pages.dev/**` (plus `http://localhost:5173/**` for local dev) to **Redirect URLs**.
+3. Under **Authentication > URL Configuration**, set **Site URL** to `https://petnova-the-saver.workers.dev/` and add `https://petnova-the-saver.workers.dev/**` (plus `http://localhost:5173/**` for local dev) to **Redirect URLs**.
 4. To grant admin access after confirming your account email:
    ```sql
    update public.profiles set role = 'admin' where id = '<YOUR_AUTH_USER_ID>';
